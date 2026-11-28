@@ -38,6 +38,16 @@ public class fpsmovement : MonoBehaviour
     public float Jumpchecklength = 0.2f;
     public float groundCheckRadius = 0.18f;
 
+    [Header("Crouch")]
+    public KeyCode crouchKey = KeyCode.C;
+    public bool toggleCrouch = true;
+    [Min(0.6f)] public float crouchHeight = 1.15f;
+    [Min(0.1f)] public float crouchSpeed = 2f;
+    [Min(0.1f)] public float crouchHeightChangeSpeed = 4f;
+    [Range(0f, 1.2f)] public float crouchCameraMultiplier = 0.9f;
+    public LayerMask crouchOverheadMask = ~0;
+    public bool IsCrouching { get; private set; }
+
     [Header("Camera / Wallrun Tilt")]
     public float Maxtilt = 12f;
     public float Tiltspeed = 8f;
@@ -68,6 +78,12 @@ public class fpsmovement : MonoBehaviour
     public bool IsAiming { get; private set; }
     public bool IsGrappling { get; private set; }
 
+
+    private KnifeTakedownController knifeTakedown;
+
+    public bool IsTakedownLocked { get; private set; }
+
+
     [Header("Takedown")]
     public float takedownDistance = 2.5f;
     public float takedownRadius = 0.35f;
@@ -89,6 +105,16 @@ public class fpsmovement : MonoBehaviour
     public bool IsInventoryOpen => inventory != null && inventory.IsOpen;
 
     private Rigidbody rb;
+    private CapsuleCollider bodyCapsule;
+    private float standingCapsuleHeight;
+    private Vector3 standingCapsuleCenter;
+    private readonly Collider[] standClearanceHits = new Collider[32];
+    private bool hasAirborneParameter;
+    private bool hasCrouchingParameter;
+    private bool hasCrouchSpeedParameter;
+    private static readonly int IsAirborneHash = Animator.StringToHash("IsAirborne");
+    private static readonly int IsCrouchingHash = Animator.StringToHash("IsCrouching");
+    private static readonly int CrouchSpeedHash = Animator.StringToHash("CrouchSpeed");
     private Wallrunning wallrun;
     private Vignette vignette;
     private Vector3 cameraRestPosition;
@@ -113,13 +139,25 @@ public class fpsmovement : MonoBehaviour
     private void Awake()
     {
         rb = GetComponent<Rigidbody>();
+        bodyCapsule = GetComponent<CapsuleCollider>();
+        if (bodyCapsule != null && bodyCapsule.direction == 1)
+        {
+            standingCapsuleHeight = bodyCapsule.height;
+            standingCapsuleCenter = bodyCapsule.center;
+            crouchHeight = Mathf.Clamp(crouchHeight, bodyCapsule.radius * 2f + 0.02f, standingCapsuleHeight);
+        }
+        else
+        {
+            Debug.LogWarning("Crouching requires a Y-axis CapsuleCollider on the player root.", this);
+        }
         wallrun = GetComponent<Wallrunning>();
         fullBodyAnimation = GetComponent<PlayerFullBodyAnimator>();
         if (inventory == null) inventory = GetComponent<Inventorynew>();
         if (Camera == null) Camera = GetComponentInChildren<Camera>();
         if (camHolder == null && Camera != null) camHolder = Camera.transform.parent != null ? Camera.transform.parent : Camera.transform;
         if (anim == null) anim = GetComponentInChildren<Animator>();
-        PlayerDied.SetActive(false);
+        if (PlayerDied != null) PlayerDied.SetActive(false);
+        knifeTakedown = GetComponent<KnifeTakedownController>();
         if (camHolder == null || Camera == null)
         {
             Debug.LogError("FPS controller needs a Camera and camHolder reference.", this);
@@ -151,6 +189,9 @@ public class fpsmovement : MonoBehaviour
                 if (p.name == "isIdle" && p.type == AnimatorControllerParameterType.Bool) hasIdleParameter = true;
                 if (p.name == "isSprinting" && p.type == AnimatorControllerParameterType.Bool) hasSprintParameter = true;
                 if (p.name == "isJumping" && p.type == AnimatorControllerParameterType.Bool) hasJumpParameter = true;
+                if (p.name == "IsAirborne" && p.type == AnimatorControllerParameterType.Bool) hasAirborneParameter = true;
+                if (p.name == "IsCrouching" && p.type == AnimatorControllerParameterType.Bool) hasCrouchingParameter = true;
+                if (p.name == "CrouchSpeed" && p.type == AnimatorControllerParameterType.Float) hasCrouchSpeedParameter = true;
             }
         }
         CurrentHealth = Mathf.Clamp(CurrentHealth, 0f, MaxHealth);
@@ -166,6 +207,7 @@ public class fpsmovement : MonoBehaviour
     {
         Interactable();
         UpdateGrounded();
+        HandleCrouchInput();
         ReadInput();
         Look();
         UpdateAiming();
@@ -176,12 +218,20 @@ public class fpsmovement : MonoBehaviour
 
     private void FixedUpdate()
     {
+        UpdateCrouchCollider();
+        if (IsTakedownLocked)
+        {
+            rb.linearVelocity = new Vector3(0f, rb.linearVelocity.y, 0f);
+
+            return;
+        }
+
         if (IsGrappling) return; // GrappleHook moves the Rigidbody while hooked.
         if (wallrun != null && wallrun.IsWallrunning) return; // Wallrunning owns horizontal velocity.
 
         Vector3 wishDirection = (transform.forward * moveInput.y + transform.right * moveInput.x);
         if (wishDirection.sqrMagnitude > 1f) wishDirection.Normalize();
-        float speed = IsSprinting ? Sprintspeed : walkspeed;
+        float speed = IsCrouching ? crouchSpeed : IsSprinting ? Sprintspeed : walkspeed;
         if (IsAiming) speed *= aimMoveMultiplier;
         Targetspeed = moveInput.sqrMagnitude > 0.01f ? speed : 0f;
 
@@ -190,7 +240,6 @@ public class fpsmovement : MonoBehaviour
         float rate = Targetspeed > 0f ? acceleration : deceleration;
         if (!Canjump) rate *= airControl;
 
-        // Preserve wall-jump launch momentum while the Wallrunning script is exiting.
         if (wallrun == null || !wallrun.exitingWall || Canjump)
         {
             Vector3 newHorizontalVelocity = Vector3.MoveTowards(currentHorizontalVelocity, targetHorizontalVelocity, rate * Time.fixedDeltaTime);
@@ -200,7 +249,7 @@ public class fpsmovement : MonoBehaviour
         if (jumpQueued)
         {
             jumpQueued = false;
-            if (Canjump)
+            if (Canjump && !IsCrouching && !IsTakedownLocked)
             {
                 Vector3 v = rb.linearVelocity;
                 rb.linearVelocity = new Vector3(v.x, Mathf.Max(v.y, 0f), v.z);
@@ -234,7 +283,11 @@ public class fpsmovement : MonoBehaviour
             CameraShakeTimer += dt;
             targetOffset.y += Mathf.Sin(CameraShakeTimer * JumpShakeSpeed) * JumpShakeAmount * Mathf.Clamp01(shakeRemaining / Mathf.Max(0.01f, JumpshakeDuration));
         }
-        camHolder.localPosition = Vector3.Lerp(camHolder.localPosition, cameraRestPosition + targetOffset, 1f - Mathf.Exp(-cameraPositionSmooth * dt));
+        float crouchCameraOffset = bodyCapsule != null && standingCapsuleHeight > 0f
+            ? (standingCapsuleHeight - bodyCapsule.height) * crouchCameraMultiplier
+            : 0f;
+        Vector3 desiredCameraPosition = cameraRestPosition + targetOffset + Vector3.down * crouchCameraOffset;
+        camHolder.localPosition = Vector3.Lerp(camHolder.localPosition, desiredCameraPosition, 1f - Mathf.Exp(-cameraPositionSmooth * dt));
 
         float wantedTilt = 0f;
         if (wallrun != null && wallrun.IsWallrunning)
@@ -266,13 +319,100 @@ public class fpsmovement : MonoBehaviour
         Canjump = nowGrounded;
     }
 
+    private void HandleCrouchInput()
+    {
+        if (bodyCapsule == null || bodyCapsule.direction != 1 || standingCapsuleHeight <= 0f)
+            return;
+
+        if (!IsCrouching && bodyCapsule.height < standingCapsuleHeight - 0.02f && !CanStand())
+            IsCrouching = true;
+
+        if (IsInventoryOpen || IsGrappling || IsTakedownLocked || !Canjump ||
+            (wallrun != null && wallrun.IsWallrunning))
+            return;
+
+        if (toggleCrouch)
+        {
+            if (Input.GetKeyDown(crouchKey))
+                SetCrouching(!IsCrouching);
+        }
+        else
+        {
+            SetCrouching(Input.GetKey(crouchKey));
+        }
+    }
+
+    private void UpdateCrouchCollider()
+    {
+        if (bodyCapsule == null || bodyCapsule.direction != 1 || standingCapsuleHeight <= 0f)
+            return;
+
+        float desiredHeight = IsCrouching ? crouchHeight : standingCapsuleHeight;
+        if (!IsCrouching && !CanStand())
+        {
+            IsCrouching = true;
+            desiredHeight = crouchHeight;
+        }
+
+        float height = Mathf.MoveTowards(bodyCapsule.height, desiredHeight, crouchHeightChangeSpeed * Time.fixedDeltaTime);
+        bodyCapsule.height = height;
+        bodyCapsule.center = standingCapsuleCenter - Vector3.up * (standingCapsuleHeight - height) * 0.5f;
+    }
+
+    public bool SetCrouching(bool crouching)
+    {
+        if (bodyCapsule == null || bodyCapsule.direction != 1 || IsTakedownLocked)
+            return false;
+
+        if (!crouching && !CanStand())
+            return false;
+
+        IsCrouching = crouching;
+        if (crouching)
+        {
+            jumpQueued = false;
+            IsSprinting = false;
+        }
+        return true;
+    }
+
+    public bool CanStand()
+    {
+        if (bodyCapsule == null || bodyCapsule.direction != 1)
+            return false;
+
+        if (standingCapsuleHeight <= 0f || bodyCapsule.height >= standingCapsuleHeight - 0.02f)
+            return true;
+
+        float worldRadius = bodyCapsule.radius * Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.z));
+        float bottomY = standingCapsuleCenter.y - standingCapsuleHeight * 0.5f;
+        float currentTopY = bottomY + bodyCapsule.height - bodyCapsule.radius;
+        float standingTopY = bottomY + standingCapsuleHeight - bodyCapsule.radius;
+        Vector3 currentTop = transform.TransformPoint(new Vector3(standingCapsuleCenter.x, currentTopY, standingCapsuleCenter.z));
+        Vector3 standingTop = transform.TransformPoint(new Vector3(standingCapsuleCenter.x, standingTopY, standingCapsuleCenter.z));
+        int hitCount = Physics.OverlapCapsuleNonAlloc(currentTop, standingTop, worldRadius * 0.96f,
+            standClearanceHits, crouchOverheadMask, QueryTriggerInteraction.Ignore);
+
+        if (hitCount >= standClearanceHits.Length)
+            return false;
+
+        for (int i = 0; i < hitCount; i++)
+        {
+            Collider hit = standClearanceHits[i];
+            if (hit != null && !hit.transform.IsChildOf(transform))
+                return false;
+        }
+
+        return true;
+    }
+
     private void ReadInput()
     {
-        moveInput = (IsGrappling || IsInventoryOpen) ? Vector2.zero : new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
+        moveInput = (IsGrappling || IsInventoryOpen || IsTakedownLocked) ? Vector2.zero : new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
         moveInput = Vector2.ClampMagnitude(moveInput, 1f);
-        IsAiming = equippedGun != null && Input.GetMouseButton(1) && !IsGrappling && !IsInventoryOpen;
-        IsSprinting = !IsAiming && !IsGrappling && !IsInventoryOpen && Canjump && moveInput.y > 0.1f && Input.GetKey(KeyCode.LeftShift);
-        if (Input.GetKeyDown(KeyCode.Space) && Canjump && !IsGrappling && !IsInventoryOpen && (wallrun == null || !wallrun.IsWallrunning))
+        IsAiming = equippedGun != null && Input.GetMouseButton(1) && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked;
+        IsSprinting = !IsCrouching && !IsAiming && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked && Canjump && moveInput.y > 0.1f && Input.GetKey(KeyCode.LeftShift);
+        if (Input.GetKeyDown(KeyCode.Space) && Canjump && !IsCrouching && !IsTakedownLocked && !IsGrappling && !IsInventoryOpen && (wallrun == null || !wallrun.IsWallrunning))
             jumpQueued = true;
 
         Currentspeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
@@ -282,13 +422,14 @@ public class fpsmovement : MonoBehaviour
 
     private void Look()
     {
-        if (IsInventoryOpen) return;
+        if (IsInventoryOpen || IsTakedownLocked)
+            return;
+
         yaw += Input.GetAxisRaw("Mouse X") * mousesensitivity;
         pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * mousesensitivity, -maxLookUp, maxLookDown);
         transform.rotation = Quaternion.Euler(0f, yaw, 0f);
     }
 
-    // Inventorynew
     public void SetEquippedGun(EquippableGun gun, Transform handRoot)
     {
         if (weaponRoot != handRoot)
@@ -327,9 +468,9 @@ public class fpsmovement : MonoBehaviour
 
     private void HandleShooting()
     {
+        if (IsTakedownLocked)
+            return;
         EquippableGun gun = equippedGun;
-        // Wall-running does NOT disable gunfire. Only grappling, inventory UI and
-        // missing/unequipped guns prevent shooting.
         if (gun == null || IsGrappling || IsInventoryOpen || Camera == null) return;
 
         bool wantsShot = gun.automaticFire ? Input.GetMouseButton(0) : Input.GetMouseButtonDown(0);
@@ -357,27 +498,62 @@ public class fpsmovement : MonoBehaviour
         SoundManager.MakeNoise(transform.position, 12f, gameObject);
     }
 
+
     private void HandleTakedown()
     {
-        if (Interactive_img == null || Camera == null) return;
-        if (IsInventoryOpen || (inventory != null && inventory.IsLookingAtPickup))
+        if (Camera == null)
+            return;
+
+        if (IsTakedownLocked || IsCrouching || IsInventoryOpen || (inventory != null && inventory.IsLookingAtPickup) || knifeTakedown == null || !knifeTakedown.HasKnifeEquipped)
         {
-            Interactive_img.SetActive(false);
+            if (Interactive_img != null)
+                Interactive_img.SetActive(false);
+
             return;
         }
+
         bool canTakedown = false;
-        if (Physics.SphereCast(Camera.transform.position, takedownRadius, Camera.transform.forward,
-                out RaycastHit hit, takedownDistance, Enemy_Layer, QueryTriggerInteraction.Ignore))
+        EnemyAI target = null;
+
+        if (Physics.SphereCast(
+            Camera.transform.position,
+            takedownRadius,
+            Camera.transform.forward,
+            out RaycastHit hit,
+            takedownDistance,
+            Enemy_Layer,
+            QueryTriggerInteraction.Ignore))
         {
-            EnemyAI enemy = hit.collider.GetComponentInParent<EnemyAI>();
+            EnemyAI enemy =
+                hit.collider.GetComponentInParent<EnemyAI>();
+
             if (enemy != null && !enemy.IsDead())
             {
-                Vector3 towardsPlayer = (transform.position - enemy.transform.position).normalized;
-                canTakedown = Vector3.Angle(enemy.transform.forward, towardsPlayer) > 100f;
-                if (canTakedown && Input.GetKeyDown(KeyCode.E)) enemy.TakedownEnemy();
+                Vector3 towardsPlayer =
+                    transform.position - enemy.transform.position;
+
+                towardsPlayer.y = 0f;
+
+                if (towardsPlayer.sqrMagnitude > 0.001f)
+                {
+                    float angle = Vector3.Angle(
+                        enemy.transform.forward,
+                        towardsPlayer.normalized
+                    );
+
+                    canTakedown = angle > 100f;
+                    target = enemy;
+                }
             }
         }
-        Interactive_img.SetActive(canTakedown);
+
+        if (Interactive_img != null)
+            Interactive_img.SetActive(canTakedown);
+
+        if (canTakedown && Input.GetKeyDown(KeyCode.E))
+        {
+            knifeTakedown.TryBegin(target);
+        }
     }
 
     private void UpdateAnimation()
@@ -398,7 +574,16 @@ public class fpsmovement : MonoBehaviour
         }
         if (hasIdleParameter) anim.SetBool("isIdle", !moving && Canjump);
         if (hasSprintParameter) anim.SetBool("isSprinting", IsSprinting && moving);
-        if (hasJumpParameter) anim.SetBool("isJumping", !Canjump);
+        bool airborne = !IsGrappling && !IsTakedownLocked && (wallrun == null || !wallrun.IsWallrunning) &&
+            (!Canjump || rb.linearVelocity.y > 0.5f);
+        if (hasJumpParameter) anim.SetBool("isJumping", airborne);
+        if (hasAirborneParameter) anim.SetBool(IsAirborneHash, airborne);
+        if (hasCrouchingParameter) anim.SetBool(IsCrouchingHash, IsCrouching);
+        if (hasCrouchSpeedParameter)
+        {
+            float speed = IsCrouching ? Mathf.Clamp01(Currentspeed / Mathf.Max(0.1f, crouchSpeed)) : 0f;
+            anim.SetFloat(CrouchSpeedHash, speed, 0.1f, Time.deltaTime);
+        }
     }
 
     public void SetGrappleMovementLocked(bool locked)
@@ -408,6 +593,8 @@ public class fpsmovement : MonoBehaviour
         {
             jumpQueued = false;
             IsSprinting = false;
+            if (IsCrouching && CanStand())
+                IsCrouching = false;
         }
     }
 
@@ -417,9 +604,9 @@ public class fpsmovement : MonoBehaviour
     {
         CurrentHealth = Mathf.Max(0f, CurrentHealth - Mathf.Max(0f, amount));
         if (CurrentHealth <= 0f)
-        { 
-            enabled = false; Debug.Log("Player died", this); 
-            PlayerDied.SetActive(true);
+        {
+            enabled = false; Debug.Log("Player died", this);
+            if (PlayerDied != null) PlayerDied.SetActive(true);
 
         }
     }
@@ -443,9 +630,30 @@ public class fpsmovement : MonoBehaviour
         }
     }
 
+
+    public void SetTakedownLocked(bool locked)
+    {
+        IsTakedownLocked = locked;
+
+        if (locked)
+        {
+            moveInput = Vector2.zero;
+            jumpQueued = false;
+            IsSprinting = false;
+            IsAiming = false;
+
+            rb.linearVelocity = new Vector3(
+                0f,
+                rb.linearVelocity.y,
+                0f
+            );
+        }
+    }
+
     private void OnDrawGizmosSelected()
     {
-        Gizmos.DrawRay(Camera.transform.position, Camera.transform.forward * 7f);
+        if (Camera != null)
+            Gizmos.DrawRay(Camera.transform.position, Camera.transform.forward * 7f);
 
         if (Jumpchecktransform != null)
         {

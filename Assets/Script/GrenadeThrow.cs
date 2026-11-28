@@ -1,67 +1,66 @@
-using System.Collections.Generic;
-using Unity.Hierarchy;
-using Unity.VisualScripting;
 using UnityEngine;
 
 public class GrenadeThrow : MonoBehaviour
 {
     public GameObject ProjectilePrefab;
-    private bool HasThrown = false;
-    private bool CanThrow = false;
-    public float throwForce = 2f;
+    [Min(0f)] public float throwForce = 2f;
+    [Min(0f)] public float MinChargetime = 0.5f;
+    [Min(0f)] public float MaxChargetime = 1.5f;
     public float Chargetime;
-    public float MinChargetime = .5f;
-    public  float MaxChargetime;
-    public static bool IsThrown = false;
-    public LayerMask EnemyLayer;
+    private bool charging;
+    private Inventorynew inventory;
 
-    void Start()
+    private void Awake()
     {
-
+        inventory = GetComponentInParent<Inventorynew>();
     }
 
-    void Update()
+    private bool IsHeld()
     {
-        if (Input.GetKey(KeyCode.F))
+        if (inventory == null || !inventory.isActiveAndEnabled || inventory.IsOpen ||
+            Time.timeScale <= 0f || inventory.GetEquippedItemAmount() <= 0) return false;
+        GameObject held = inventory.CurrentHeldObject;
+        return held != null && transform.IsChildOf(held.transform);
+    }
+
+    private void Update()
+    {
+        if (!IsHeld()) { CancelCharge(); return; }
+        if (Input.GetKeyDown(KeyCode.F)) { charging = true; Chargetime = 0f; }
+        if (!charging) return;
+        if (Input.GetKeyUp(KeyCode.F))
         {
-            Chargetime += Time.deltaTime;
-
-            Chargetime = Mathf.Clamp(Chargetime, 0f, MaxChargetime);
-
-            if (Chargetime >= MinChargetime || Chargetime >= MaxChargetime)
-            {
-                CanThrow = true;
-
-            }
-
+            Throwables();
+            return;
         }
-
-        if (Input.GetKey(KeyCode.F) && CanThrow)
-        {
-                Throwables();
-                Chargetime = 0f;
-
-                Debug.Log("BOOMMMMMMM");
-                Destroy(gameObject);
-
-                IsThrown = true;
-
-        }
-
+        if (!Input.GetKey(KeyCode.F)) { CancelCharge(); return; }
+        Chargetime = Mathf.Min(Chargetime + Time.deltaTime, Mathf.Max(MinChargetime, MaxChargetime));
     }
 
     public void Throwables()
     {
+        bool ready = charging && Chargetime >= Mathf.Max(0f, MinChargetime);
+        CancelCharge();
+        if (!ready || !IsHeld()) return;
 
-        GameObject Grenade = Instantiate(ProjectilePrefab , transform.position , transform.rotation);
+        Camera aim = inventory.playerCamera != null ? inventory.playerCamera : Camera.main;
+        if (aim == null || ProjectilePrefab == null ||
+            ProjectilePrefab.GetComponent<Grenade>() == null || ProjectilePrefab.GetComponent<Rigidbody>() == null)
+        {
+            Debug.LogWarning("Assign a camera and a projectile with Grenade and Rigidbody on its root.", this);
+            return;
+        }
 
-        Rigidbody rb = Grenade.GetComponent<Rigidbody>();
-
-        rb.AddForce(Camera.main.transform.forward * throwForce, ForceMode.Impulse);
-        rb.AddTorque(new Vector3(Random.Range(-2f,2f), Random.Range(-2f,2f) , Random.Range(-2f, 2f)) , ForceMode.Impulse);
-
-        Inventorynew.instance.ConsumeEquippedItem(1);
+        GameObject projectile = Instantiate(ProjectilePrefab, transform.position, transform.rotation);
+        Rigidbody body = projectile.GetComponent<Rigidbody>();
+        body.isKinematic = false;
+        body.AddForce(aim.transform.forward * throwForce, ForceMode.Impulse);
+        body.AddTorque(Random.insideUnitSphere * 2f, ForceMode.Impulse);
+        projectile.GetComponent<Grenade>().Arm();
+        inventory.ConsumeEquippedItem(1);
     }
 
+    private void CancelCharge() { charging = false; Chargetime = 0f; }
+    private void OnDisable() => CancelCharge();
+    private void OnApplicationFocus(bool focused) { if (!focused) CancelCharge(); }
 }
-

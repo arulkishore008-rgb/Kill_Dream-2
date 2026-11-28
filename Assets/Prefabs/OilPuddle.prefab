@@ -13,6 +13,7 @@ GameObject:
   - component: {fileID: 2220206843693081371}
   - component: {fileID: 9170305153283829765}
   - component: {fileID: 5029446174749910745}
+  - component: {fileID: 6351374957699487777}
   m_Layer: 0
   m_Name: OilPuddle
   m_TagString: Untagged
@@ -130,6 +131,27 @@ MonoBehaviour:
   maxRadius: 6
   spreadSpeed: 0.5
   thickness: 0.01
-  fireEffectPrefab: {fileID: 1708385115070695864, guid: ee0908802480911499f9ca76e62e6ae7,
+  fireEffectPrefab: {fileID: 1956197547661106, guid: f293a2dcc753a4a489fefe7f8f312d69,
     type: 3}
   burnDuration: 5
+  fireDamagePerSecond: 15
+  damageHeight: 1.5
+  enemyLayer:
+    serializedVersion: 2
+    m_Bits: 16384
+--- !u!114 &6351374957699487777
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 201135066484940123}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 967e5470c3f05304fb059d357da3cfd7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ScentEmitter
+  scentType: 0
+  detectionRadius: 6
+  intensity: 0.6
+  isActive: 1

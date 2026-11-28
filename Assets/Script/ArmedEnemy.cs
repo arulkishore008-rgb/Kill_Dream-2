@@ -77,8 +77,6 @@ public class ArmedEnemy : EnemyAI
                     aimCollider = candidate;
                 }
         }
-        // The player pivot may be at the hips/camera instead of the feet.
-        // Keep inherited perception and ranged shots aimed at its real body.
         if (player != null && aimCollider != null && aimCollider.enabled)
             playerTargetHeight = AimTargetPosition.y - player.position.y;
     }
@@ -118,7 +116,6 @@ public class ArmedEnemy : EnemyAI
 
         if (animator != null)
         {
-            // Navigation remains the only owner of world movement and rotation.
             animator.applyRootMotion = false;
             weaponPresentation = animator.GetComponent<KillDream.KDArmedAimPitch>();
             if (animator.runtimeAnimatorController != null && !string.IsNullOrEmpty(upperBodyLayerName))
@@ -140,8 +137,6 @@ public class ArmedEnemy : EnemyAI
         RefreshAimTarget();
         base.Update();
 
-        // The base AI returns early after death; the presentation layer must
-        // still fade out so a firing/aim pose cannot override the death clip.
         bool aiming = !IsDead() && CurrentState == Enemystate.Attack;
         SetAnimatorInt(AIStateHash, (int)CurrentState);
         SetAnimatorBool(IsAimingHash, aiming);
@@ -481,10 +476,6 @@ public class ArmedEnemy : EnemyAI
                         existingHealth.ReceiveEnemyMeleeDamage(shotDamage, closestPoint);
                     else
                     {
-                        // This project's FPS player already owns its health.
-                        // Preserve custom receivers when present; otherwise use
-                        // that existing health API, without requiring another
-                        // damage component or applying the same hit twice.
                         fpsmovement playerHealth = closestCollider.GetComponentInParent<fpsmovement>();
                         if (playerHealth != null)
                             playerHealth.TakeDamage(shotDamage);

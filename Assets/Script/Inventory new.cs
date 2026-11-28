@@ -17,6 +17,20 @@ public class Inventorynew : MonoBehaviour
     public float NormalOpacity = 0.5f;
     public bool scrollSkipsEmptySlots = true;
 
+    [Header("SMG Hand Placement")]
+    [Tooltip("Drag the SMG item used by the hotbar here.")]
+    [SerializeField] private Items smgItem;
+    [Tooltip("Move the SMG and both grips in holder axes, in metres. Negative Z brings them closer.")]
+    [SerializeField] private Vector3 smgHoldOffset;
+    [Tooltip("Move only the left wrist in SMG axes, in metres. Negative Z slides it toward the stock.")]
+    [SerializeField] private Vector3 leftGripOffset;
+
+    private Items heldGunItem;
+    private Transform heldLeftGrip;
+    private Vector3 mountedLocalPosition;
+    private Vector3 authoredGripPosition;
+    private bool offsetsApplied;
+
     [Header("Initial Loadout - Assign Three Weapon Items")]
     public Items[] startingWeapons = new Items[3];
 
@@ -95,6 +109,7 @@ public class Inventorynew : MonoBehaviour
 
     private void Update()
     {
+        UpdateSmgPlacement();
         if (Input.GetKeyDown(KeyCode.Tab)) ToggleInventory();
 
         if (!IsOpen)
@@ -170,6 +185,9 @@ public class Inventorynew : MonoBehaviour
 
     public void Equipping()
     {
+        heldGunItem = null;
+        heldLeftGrip = null;
+        offsetsApplied = false;
         // Reset aiming and shooting BEFORE destroying the old weapon object.
         if (playerMovement != null) playerMovement.SetEquippedGun(null, Hand);
         if (CurrentHandItem != null)
@@ -186,7 +204,38 @@ public class Inventorynew : MonoBehaviour
         CurrentHandItem.transform.localRotation = Quaternion.identity;
 
         EquippableGun gun = CurrentHandItem.GetComponentInChildren<EquippableGun>(true);
-        if (playerMovement != null) playerMovement.SetEquippedGun(gun, Hand);
+        Transform holder = Hand;
+        if (gun != null && playerMovement != null && playerMovement.TryGetComponent(out WeaponHandIK handIK))
+            holder = handIK.MountGun(gun, CurrentHandItem.transform, Hand);
+        if (gun != null && holder != Hand)
+        {
+            // MountGun has already aligned the right wrist and scaled the held model.
+            heldGunItem = item;
+            mountedLocalPosition = CurrentHandItem.transform.localPosition;
+            heldLeftGrip = gun.transform.Find("KD_LeftWrist");
+            if (heldLeftGrip != null) authoredGripPosition = heldLeftGrip.localPosition;
+            UpdateSmgPlacement();
+        }
+        if (playerMovement != null) playerMovement.SetEquippedGun(gun, holder);
+    }
+
+    private void UpdateSmgPlacement()
+    {
+        if (heldGunItem == null || CurrentHandItem == null) return;
+        bool selected = heldGunItem == smgItem;
+        if (!selected && !offsetsApplied) return;
+
+        Transform model = CurrentHandItem.transform;
+        model.localPosition = mountedLocalPosition + MetresInParent(model.parent, selected ? smgHoldOffset : Vector3.zero);
+        if (heldLeftGrip != null)
+            heldLeftGrip.localPosition = authoredGripPosition + MetresInParent(heldLeftGrip.parent, selected ? leftGripOffset : Vector3.zero);
+        offsetsApplied = selected;
+    }
+
+    private static Vector3 MetresInParent(Transform parent, Vector3 metres)
+    {
+        // InverseTransformVector accounts for the SMG's equipped scale.
+        return parent.InverseTransformVector(parent.rotation * metres);
     }
 
     private Items GetSelectedItem()

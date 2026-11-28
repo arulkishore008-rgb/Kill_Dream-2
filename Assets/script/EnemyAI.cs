@@ -54,6 +54,10 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public bool debugSight;
     public float angle;
 
+    [Header("Smell Investigation")]
+    [Min(0.5f)] public float petrolInspectionDistance = 1.5f;
+    [Min(0.5f)] public float smokeInspectionDistance = 3.5f;
+
     [Header("Detection")]
     public float processingTime = 1.4f;
     public float suspicionDecayRate = 0.65f;
@@ -67,6 +71,9 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public float chaseSpeed = 6.5f;
     public float destinationRefreshInterval = 0.2f;
     public float destinationChangeThreshold = 0.55f;
+
+    [Min(0f)] public float chaseLeadTime = 0.22f;
+    [Min(0f)] public float maxChaseLead = 1.25f;
 
     [Header("Search")]
     public float searchDuration = 9f;
@@ -84,7 +91,32 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public float fallbackHitTime = 0.4f;
     public bool useAnimationEvents = true;
     [Range(1, 3)] public int attackVariationCount = 3;
+    [Tooltip("Normalized contact time for each child of Base Layer.MeleeAttack, in threshold order.")]
+    [SerializeField] private float[] meleeContactTimes = { 0.38f, 0.48f, 0.42f };
+    [Min(0.1f)] public float meleeHeightTolerance = 1.35f;
+    [SerializeField] private bool avoidImmediateRepeat = true;
     public bool IsAttacked;
+
+    [Header("Armed Enemy Knife Takedown")]
+    [Tooltip("Use Assets/Knife/Model/Knife.prefab. Assign the visual prefab only.")]
+    [SerializeField] private GameObject takedownKnifePrefab;
+    [Tooltip("Optional surface marker. Place it on the back of the guard with its blue axis pointing outward.")]
+    [SerializeField] private Transform takedownContact;
+    [Tooltip("Rotate the mesh so its blade points along the thrust. Default assumes local +X points to the tip.")]
+    [SerializeField] private Vector3 knifeModelEuler = new Vector3(0f, -90f, 0f);
+    [Min(0.01f)][SerializeField] private float knifeEmbedDepth = 0.065f;
+    [Min(0f)][SerializeField] private float knifeHoldTime = 0.32f;
+    [Min(0.01f)][SerializeField] private float knifePullTime = 0.22f;
+    [Range(0, 48)][SerializeField] private int bloodDroplets = 18;
+    [SerializeField] private Color bloodColor = new Color(0.47f, 0.012f, 0.022f, 1f);
+
+    private Coroutine takedownSequence;
+    private GameObject takedownKnife;
+    private bool heldAnimator;
+    private bool previousKeepState;
+    private bool previousWriteDefaults;
+    private ParticleSystem takedownBlood;
+    private Mesh dropletMesh;
 
     [Header("Health And Hit Reaction")]
     public float health = 50f;
@@ -130,10 +162,23 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private float nextAttackTime;
     private float attackElapsed;
     private float lastAllyAlertTime = float.NegativeInfinity;
+    private Vector3 sampledPlayerPosition;
+    private Vector3 chaseVelocity;
+    private bool hasChaseSample;
+    private bool usesMeleeTree;
+    private bool observedSwing;
+    private bool usesMoveSpeed;
+    private static readonly int MeleeStateHash = Animator.StringToHash("Base Layer.MeleeAttack");
+    private static readonly int AttackBlendHash = Animator.StringToHash("AttackBlend");
+    private static readonly int MoveSpeedHash = Animator.StringToHash("MoveSpeed");
     private int lastAttackIndex = -1;
     private int searchPointsVisited;
     private int returnPatrolIndex;
     private Vector3 lastKnownPosition;
+    private Vector3 scentSourcePosition;
+    private Vector3 scentInvestigationPosition;
+    private ScentEmitter investigatedScent;
+    private bool investigatingScent;
     private Vector3 destination;
     private Vector3 searchLookDirection;
     private bool hasKnownPosition;
@@ -165,6 +210,48 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public Vector3 LastKnownPlayerPosition => lastKnownPosition;
     public bool HasLastKnownPlayerPosition => hasKnownPosition;
     public bool HasVisualContact => targetVisible;
+    public bool IsInvestigatingScent => investigatingScent;
+    public Vector3 ScentSourcePosition => scentSourcePosition;
+
+    public bool TryInvestigateScent(ScentEmitter source)
+    {
+        if (source == null || !source.isActive || IsDead() || targetVisible || !AgentReady())
+            return false;
+
+        if (CurrentState != Enemystate.Patrolling && CurrentState != Enemystate.Returning)
+            return false;
+
+        Vector3 sourcePosition = source.transform.position;
+        Vector3 away = Vector3.ProjectOnPlane(transform.position - sourcePosition, Vector3.up);
+        if (away.sqrMagnitude < 0.001f)
+            away = -transform.forward;
+
+        away.Normalize();
+        float standOff = source.scentType == ScentEmitter.ScentType.Smoke
+            ? smokeInspectionDistance : petrolInspectionDistance;
+        Vector3 requested = sourcePosition + away * standOff;
+
+        if (!NavMesh.SamplePosition(requested, out NavMeshHit sampled, 1.75f, NavMeshAgent.areaMask))
+            return false;
+
+        if (source.scentType == ScentEmitter.ScentType.Smoke)
+        {
+            Vector3 horizontal = Vector3.ProjectOnPlane(sampled.position - sourcePosition, Vector3.up);
+            if (horizontal.magnitude < standOff - 0.35f)
+                return false;
+        }
+
+        NavMeshPath path = new NavMeshPath();
+        if (!NavMeshAgent.CalculatePath(sampled.position, path) || path.status != NavMeshPathStatus.PathComplete)
+            return false;
+
+        investigatedScent = source;
+        scentSourcePosition = sourcePosition;
+        scentInvestigationPosition = sampled.position;
+        investigatingScent = true;
+        ChangeState(Enemystate.Investigating);
+        return true;
+    }
 
     protected virtual void Awake()
     {
@@ -213,6 +300,13 @@ public class EnemyAI : MonoBehaviour, Ishockable
     protected virtual void OnDisable()
     {
         SoundManager.OnNoiseMade -= HearNoise;
+        if (takedownSequence != null)
+        {
+            StopCoroutine(takedownSequence);
+            takedownSequence = null;
+            ClearTakedownKnife();
+            ReleaseTakedownPose();
+        }
         RestoreVignette();
     }
 
@@ -350,7 +444,16 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual bool ShouldEnterAttack()
     {
-        return targetVisible && player != null && Vector3.Distance(transform.position, player.position) <= AttackRadius;
+        return targetVisible && InMeleeRange(AttackRadius);
+    }
+
+    private bool InMeleeRange(float radius)
+    {
+        if (player == null) return false;
+        Vector3 delta = player.position - transform.position;
+        if (Mathf.Abs(delta.y) > meleeHeightTolerance) return false;
+        delta.y = 0f;
+        return delta.sqrMagnitude <= radius * radius;
     }
 
     protected float TimeSinceLastSight => Time.time - lastVisibleTime;
@@ -360,13 +463,46 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (!AgentReady())
             return;
 
-        NavMeshAgent.speed = chaseSpeed;
-        NavMeshAgent.stoppingDistance = Mathf.Max(0.05f, AttackRadius * 0.75f);
+        float range = Mathf.Max(0.1f, AttackRadius);
+        NavMeshAgent.stoppingDistance = range * 0.6f;
+        if (!targetVisible || player == null)
+        {
+            hasChaseSample = false;
+            if (hasKnownPosition)
+                RequestDestination(lastKnownPosition);
+            return;
+        }
 
-        if (targetVisible && player != null)
-            RequestDestination(player.position);
-        else if (hasKnownPosition)
-            RequestDestination(lastKnownPosition);
+        Vector3 target = player.position;
+        Vector3 offset = Vector3.ProjectOnPlane(target - transform.position, Vector3.up);
+        float pursuit = Mathf.InverseLerp(range, range + 3f, offset.magnitude);
+        NavMeshAgent.speed = Mathf.Lerp(chaseSpeed * 0.65f, chaseSpeed, pursuit);
+
+        if (hasChaseSample && Time.deltaTime > 0f)
+        {
+            Vector3 movement = Vector3.ProjectOnPlane(target - sampledPlayerPosition, Vector3.up);
+            Vector3 velocity = Vector3.ClampMagnitude(movement / Time.deltaTime, 12f);
+            chaseVelocity = Vector3.Lerp(chaseVelocity, velocity, 1f - Mathf.Exp(-10f * Time.deltaTime));
+        }
+        else
+            chaseVelocity = Vector3.zero;
+
+        hasChaseSample = true;
+        sampledPlayerPosition = target;
+        if (hasDestination && Time.time < nextDestinationRefresh)
+            return;
+
+        Vector3 lead = Vector3.ClampMagnitude(chaseVelocity * chaseLeadTime, maxChaseLead) * pursuit;
+        if (lead.sqrMagnitude > 0.01f &&
+            NavMesh.SamplePosition(target, out NavMeshHit ground, 2f, NavMeshAgent.areaMask))
+        {
+            Vector3 ahead = ground.position + lead;
+            target = NavMesh.Raycast(ground.position, ahead, out NavMeshHit edge, NavMeshAgent.areaMask)
+                ? edge.position : ahead;
+        }
+
+        RequestDestination(target);
+        nextDestinationRefresh = Time.time + destinationRefreshInterval;
     }
 
     private void UpdateInvestigation()
@@ -379,14 +515,14 @@ public class EnemyAI : MonoBehaviour, Ishockable
         }
 
         investigateElapsed += Time.deltaTime;
-        if (!hasKnownPosition || investigateElapsed >= MaxinvestigatingTime || ReachedDestination(0.75f) || PathIsUnreachable())
+        if ((!hasKnownPosition && !investigatingScent) || investigateElapsed >= MaxinvestigatingTime || ReachedDestination(0.75f) || PathIsUnreachable())
         {
             ChangeState(Enemystate.Searching);
             return;
         }
 
         if (AgentReady() && (!NavMeshAgent.hasPath && !NavMeshAgent.pathPending))
-            RequestDestination(lastKnownPosition, true);
+            RequestDestination(investigatingScent ? scentInvestigationPosition : lastKnownPosition, true);
     }
 
     private void UpdateSearch()
@@ -473,32 +609,45 @@ public class EnemyAI : MonoBehaviour, Ishockable
     {
         StopAgent();
 
-        if (targetVisible && player != null)
-            FacePosition(player.position);
-        else if (hasKnownPosition)
-            FacePosition(lastKnownPosition);
+        if (!attackInProgress || attackElapsed < 0.18f)
+        {
+            if (targetVisible && player != null)
+                FacePosition(player.position);
+            else if (hasKnownPosition)
+                FacePosition(lastKnownPosition);
+        }
 
         if (attackInProgress)
         {
             attackElapsed += Time.deltaTime;
 
+            if (usesMeleeTree)
+            {
+                UpdateBlendTreeSwing();
+                return;
+            }
+
             if (!useAnimationEvents && !attackHitApplied && attackElapsed >= fallbackHitTime)
                 AttackPlayer();
 
             if (attackElapsed >= maximumAttackDuration)
-                OnAttackAnimationFinished();
+                FinishSwing();
 
             return;
         }
 
-        if (player == null || !targetVisible || Vector3.Distance(transform.position, player.position) > AttackRadius + attackExitBuffer)
+        if (!targetVisible || !InMeleeRange(AttackRadius + (Time.time < nextAttackTime ? attackExitBuffer : 0f)))
         {
             ChangeState(Enemystate.Following);
             return;
         }
 
         if (Time.time >= nextAttackTime)
-            BeginAttack();
+        {
+            Vector3 direction = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up);
+            if (direction.sqrMagnitude < 0.001f || Vector3.Angle(transform.forward, direction) <= attackHitAngle * 0.5f)
+                BeginAttack();
+        }
     }
 
     private void BeginAttack()
@@ -511,28 +660,77 @@ public class EnemyAI : MonoBehaviour, Ishockable
         IsAttacked = false;
         attackElapsed = 0f;
         int variationCount = Mathf.Clamp(attackVariationCount, 1, 3);
-        int attackIndex = UnityEngine.Random.Range(0, variationCount);
+        bool excludeLast = avoidImmediateRepeat && variationCount > 1 && lastAttackIndex >= 0 && lastAttackIndex < variationCount;
+        int attackIndex = UnityEngine.Random.Range(0, excludeLast ? variationCount - 1 : variationCount);
+        if (excludeLast && attackIndex >= lastAttackIndex)
+            attackIndex++;
+        lastAttackIndex = attackIndex;
 
-        if (variationCount > 1 && lastAttackIndex >= 0 && lastAttackIndex < variationCount)
+        if (usesMeleeTree)
         {
-            attackIndex = UnityEngine.Random.Range(0, variationCount - 1);
-            if (attackIndex >= lastAttackIndex)
-                attackIndex++;
+            observedSwing = false;
+            animator.SetFloat(AttackBlendHash, attackIndex);
+            animator.CrossFadeInFixedTime(MeleeStateHash, 0.08f, 0, 0f);
+            return;
         }
 
-        lastAttackIndex = attackIndex;
         SetAnimatorInt(AttackIndexHash, attackIndex);
         SetAnimatorTrigger(IsAttackingHash);
     }
 
+    private void UpdateBlendTreeSwing()
+    {
+        AnimatorStateInfo state = animator.GetCurrentAnimatorStateInfo(0);
+        if (animator.IsInTransition(0))
+        {
+            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
+            if (next.fullPathHash == MeleeStateHash) state = next;
+        }
+
+        if (state.fullPathHash != MeleeStateHash)
+        {
+            if (observedSwing || attackElapsed >= Mathf.Max(0.3f, maximumAttackDuration))
+                FinishSwing();
+            return;
+        }
+
+        observedSwing = true;
+        float contact = meleeContactTimes != null && lastAttackIndex < meleeContactTimes.Length
+            ? Mathf.Clamp(meleeContactTimes[lastAttackIndex], 0.01f, 0.94f) : 0.42f;
+        if (!attackHitApplied && state.normalizedTime >= contact)
+            ResolveMeleeContact();
+        if (state.normalizedTime >= 0.96f)
+            FinishSwing();
+    }
+
     public virtual void AttackPlayer()
+    {
+        // Legacy clips may send this event. The blend tree uses its own contact frame.
+        if (!usesMeleeTree)
+            ResolveMeleeContact();
+    }
+
+    private void ResolveMeleeContact()
     {
         if (CurrentState != Enemystate.Attack || !attackInProgress || attackHitApplied)
             return;
 
         attackHitApplied = true;
         Transform hitOrigin = Handenemy != null ? Handenemy : TriggerPoint != null ? TriggerPoint : transform;
-        Collider[] hits = Physics.OverlapSphere(hitOrigin.position, attackHitRadius, Player_Layer, QueryTriggerInteraction.Collide);
+        if (player == null || !CanseePlayer() || !InMeleeRange(AttackRadius + 0.05f))
+            return;
+
+        // The supplied Atackpoint is a torso marker. Sweep forward from its height.
+        // Legacy event-driven rigs keep their bone-centred hit sphere.
+        Vector3 from = hitOrigin.position;
+        Vector3 to = from;
+        if (usesMeleeTree)
+        {
+            from = transform.position;
+            from.y = hitOrigin == transform ? from.y + eyeHeight * 0.6f : hitOrigin.position.y;
+            to = from + transform.forward * Mathf.Max(0f, AttackRadius - attackHitRadius);
+        }
+        Collider[] hits = Physics.OverlapCapsule(from, to, attackHitRadius, Player_Layer, QueryTriggerInteraction.Collide);
 
         foreach (Collider hit in hits)
         {
@@ -544,10 +742,15 @@ public class EnemyAI : MonoBehaviour, Ishockable
             if (targetDirection.sqrMagnitude > 0.001f && Vector3.Angle(transform.forward, targetDirection) > attackHitAngle * 0.5f)
                 continue;
 
+            Vector3 contact = hit.ClosestPoint(to);
+            if (Physics.Linecast(from, contact, out RaycastHit blocker, ObstacleMask, QueryTriggerInteraction.Ignore)
+                && blocker.transform != player && !blocker.transform.IsChildOf(player))
+                continue;
+
             IEnemyMeleeDamageable damageable = hit.GetComponentInParent<IEnemyMeleeDamageable>();
             if (damageable != null)
             {
-                damageable.ReceiveEnemyMeleeDamage(attackDamage, hit.ClosestPoint(hitOrigin.position));
+                damageable.ReceiveEnemyMeleeDamage(attackDamage, contact);
             }
             else if (!warnedMissingDamageReceiver)
             {
@@ -567,6 +770,12 @@ public class EnemyAI : MonoBehaviour, Ishockable
     }
 
     public void OnAttackAnimationFinished()
+    {
+        if (!usesMeleeTree)
+            FinishSwing();
+    }
+
+    private void FinishSwing()
     {
         if (!attackInProgress)
             return;
@@ -591,6 +800,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (amount <= 0f || IsDead())
             return;
 
+        investigatingScent = false;
+        investigatedScent = null;
         health = Mathf.Max(0f, health - amount);
         if (health <= 0f)
         {
@@ -631,6 +842,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (IsDead())
             return;
 
+        investigatingScent = false;
+        investigatedScent = null;
         if (targetVisible && player != null)
             RememberPosition(player.position);
         else if (!hasKnownPosition)
@@ -642,7 +855,199 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     public void TakedownEnemy()
     {
+        if (IsDead()) return;
+        if (!(this is ArmedEnemy) || !isActiveAndEnabled)
+        {
+            Die(false);
+            return;
+        }
+
+        if (takedownKnifePrefab == null)
+        {
+            Debug.LogWarning($"{name}: Assign Takedown Knife Prefab to play the armed takedown.", this);
+            Die(false);
+            return;
+        }
+
+        GetTakedownContact(out Vector3 contact, out Vector3 outward);
         Die(false);
+        if (animator != null && animator.isActiveAndEnabled)
+        {
+            previousKeepState = animator.keepAnimatorStateOnDisable;
+            previousWriteDefaults = animator.writeDefaultValuesOnDisable;
+            animator.keepAnimatorStateOnDisable = true;
+            animator.writeDefaultValuesOnDisable = false;
+            animator.enabled = false;
+            heldAnimator = true;
+        }
+        takedownSequence = StartCoroutine(PlayArmedTakedown(contact, outward));
+    }
+
+    private void GetTakedownContact(out Vector3 contact, out Vector3 outward)
+    {
+        if (takedownContact != null)
+        {
+            contact = takedownContact.position;
+            outward = takedownContact.forward;
+            return;
+        }
+
+        outward = player != null
+            ? Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up)
+            : -transform.forward;
+        outward = outward.sqrMagnitude > 0.0001f ? outward.normalized : -transform.forward;
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        if (capsule != null && capsule.enabled)
+        {
+            Bounds bounds = capsule.bounds;
+            Vector3 back = bounds.center + Vector3.up * (bounds.extents.y * 0.42f);
+            contact = capsule.ClosestPoint(back + outward * (bounds.extents.magnitude + 1f));
+        }
+        else
+        {
+            contact = transform.position + Vector3.up * (eyeHeight * 0.8f) + outward * 0.22f;
+        }
+    }
+
+    private IEnumerator PlayArmedTakedown(Vector3 contact, Vector3 outward)
+    {
+        Vector3 inward = -outward;
+        Vector3 up = Mathf.Abs(Vector3.Dot(inward, Vector3.up)) > 0.98f ? transform.right : Vector3.up;
+        Quaternion rotation = Quaternion.LookRotation(inward, up) * Quaternion.Euler(knifeModelEuler);
+        takedownKnife = Instantiate(takedownKnifePrefab, contact, rotation);
+        float tipOffset = 0f;
+        bool foundMesh = false;
+        foreach (MeshFilter filter in takedownKnife.GetComponentsInChildren<MeshFilter>(true))
+        {
+            if (filter.sharedMesh == null) continue;
+            Bounds box = filter.sharedMesh.bounds;
+            Transform part = filter.transform;
+            Vector3 half = box.extents;
+            float extent = Mathf.Abs(Vector3.Dot(part.TransformVector(Vector3.right * half.x), inward))
+                         + Mathf.Abs(Vector3.Dot(part.TransformVector(Vector3.up * half.y), inward))
+                         + Mathf.Abs(Vector3.Dot(part.TransformVector(Vector3.forward * half.z), inward));
+            float front = Vector3.Dot(part.TransformPoint(box.center) - contact, inward) + extent;
+            if (!foundMesh || front > tipOffset) tipOffset = front;
+            foundMesh = true;
+        }
+
+        Vector3 atContact = contact + outward * tipOffset;
+        Vector3 ready = atContact + outward * 0.28f;
+        Vector3 embedded = atContact + inward * Mathf.Max(0.01f, knifeEmbedDepth);
+        takedownKnife.transform.position = ready;
+        yield return MoveTakedownKnife(ready, atContact, 0.1f);
+        EmitTakedownBlood(contact, outward, Mathf.CeilToInt(bloodDroplets / 3f));
+        yield return MoveTakedownKnife(atContact, embedded, 0.06f);
+        yield return new WaitForSeconds(Mathf.Max(0f, knifeHoldTime));
+
+        float pullTime = Mathf.Max(0.02f, knifePullTime);
+        float toSurface = Mathf.Max(0.01f, knifeEmbedDepth);
+        float clearTime = pullTime * toSurface / (toSurface + 0.28f);
+        yield return MoveTakedownKnife(embedded, atContact, clearTime);
+        ReleaseTakedownPose();
+        EmitTakedownBlood(contact, outward, bloodDroplets);
+        yield return MoveTakedownKnife(atContact, ready, pullTime - clearTime);
+        ClearTakedownKnife();
+        takedownSequence = null;
+    }
+
+    private IEnumerator MoveTakedownKnife(Vector3 from, Vector3 to, float duration)
+    {
+        float elapsed = 0f;
+        while (elapsed < duration && takedownKnife != null)
+        {
+            yield return null;
+            if (takedownKnife == null) yield break;
+            elapsed += Time.deltaTime;
+            takedownKnife.transform.position = Vector3.Lerp(from, to, Mathf.SmoothStep(0f, 1f, elapsed / duration));
+        }
+    }
+
+    private void ClearTakedownKnife()
+    {
+        if (takedownKnife == null) return;
+        Destroy(takedownKnife);
+        takedownKnife = null;
+    }
+
+    private void ReleaseTakedownPose()
+    {
+        if (!heldAnimator) return;
+        heldAnimator = false;
+        if (animator == null) return;
+        animator.enabled = true;
+        animator.keepAnimatorStateOnDisable = previousKeepState;
+        animator.writeDefaultValuesOnDisable = previousWriteDefaults;
+        SetAnimatorBool(IsDeadHash, true);
+    }
+
+    private void EmitTakedownBlood(Vector3 point, Vector3 outward, int count)
+    {
+        if (count <= 0) return;
+        if (takedownBlood == null) CreateTakedownBlood();
+        if (!takedownBlood.isPlaying) takedownBlood.Play();
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 direction = (outward + Vector3.up * 0.35f + UnityEngine.Random.insideUnitSphere * 0.8f).normalized;
+            var drop = new ParticleSystem.EmitParams
+            {
+                position = point + outward * 0.012f,
+                velocity = direction * UnityEngine.Random.Range(0.7f, 2.1f),
+                startLifetime = UnityEngine.Random.Range(0.16f, 0.42f),
+                startSize = UnityEngine.Random.Range(0.012f, 0.036f),
+                rotation3D = Quaternion.FromToRotation(Vector3.up, direction).eulerAngles
+            };
+            takedownBlood.Emit(drop, 1);
+        }
+    }
+
+    private void CreateTakedownBlood()
+    {
+        var effect = new GameObject("Takedown blood droplets");
+        effect.layer = gameObject.layer;
+        effect.transform.SetParent(transform, false);
+        takedownBlood = effect.AddComponent<ParticleSystem>();
+        takedownBlood.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = takedownBlood.main;
+        main.playOnAwake = false;
+        main.loop = false;
+        main.duration = 0.5f;
+        main.maxParticles = 64;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.scalingMode = ParticleSystemScalingMode.Shape;
+        main.gravityModifier = 0.8f;
+        var emission = takedownBlood.emission;
+        emission.enabled = false;
+        var shape = takedownBlood.shape;
+        shape.enabled = false;
+        var shrink = takedownBlood.sizeOverLifetime;
+        shrink.enabled = true;
+        shrink.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
+
+        dropletMesh = new Mesh { name = "Takedown droplet" };
+        dropletMesh.vertices = new[] { Vector3.up * 0.7f, Vector3.down * 0.55f,
+            Vector3.left * 0.32f, Vector3.forward * 0.32f, Vector3.right * 0.32f, Vector3.back * 0.32f };
+        dropletMesh.triangles = new[] { 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 2,
+            1, 3, 2, 1, 4, 3, 1, 5, 4, 1, 2, 5 };
+        dropletMesh.RecalculateNormals();
+        dropletMesh.RecalculateBounds();
+        var renderer = effect.GetComponent<ParticleSystemRenderer>();
+        renderer.renderMode = ParticleSystemRenderMode.Mesh;
+        renderer.mesh = dropletMesh;
+        renderer.alignment = ParticleSystemRenderSpace.World;
+        var pipeline = GraphicsSettings.currentRenderPipeline;
+        renderer.sharedMaterial = pipeline != null && pipeline.defaultMaterial != null
+            ? pipeline.defaultMaterial : Resources.GetBuiltinResource<Material>("Default-Material.mat");
+        var tint = new MaterialPropertyBlock();
+        tint.SetColor("_BaseColor", bloodColor);
+        tint.SetColor("_Color", bloodColor);
+        renderer.SetPropertyBlock(tint);
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+    }
+
+    private void OnDestroy()
+    {
+        if (dropletMesh != null) Destroy(dropletMesh);
     }
 
     public void GrenadeDeath()
@@ -759,6 +1164,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (IsDead() || CurrentState == Enemystate.Attack || CurrentState == Enemystate.Following || CurrentState == Enemystate.HitReact)
             return;
 
+        investigatingScent = false;
+        investigatedScent = null;
         RememberPosition(reportedPosition);
         targetAlerted = true;
         ChangeState(Enemystate.Investigating);
@@ -797,6 +1204,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (targetVisible)
             return;
 
+        investigatingScent = false;
+        investigatedScent = null;
         RememberPosition(noise.position);
         targetAlerted = true;
 
@@ -820,8 +1229,15 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (CurrentState == Enemystate.Attack)
             attackInProgress = false;
 
+        hasChaseSample = false;
         Enemystate previousState = CurrentState;
         CurrentState = nextState;
+        if (nextState == Enemystate.Patrolling || nextState == Enemystate.Processing ||
+            nextState == Enemystate.Following || nextState == Enemystate.Attack)
+        {
+            investigatingScent = false;
+            investigatedScent = null;
+        }
         if (logStateChanges)
             Debug.Log($"{name}: {previousState} -> {nextState}", this);
 
@@ -838,6 +1254,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
                 break;
 
             case Enemystate.Following:
+                hasDestination = false;
                 if (AgentReady())
                 {
                     NavMeshAgent.speed = chaseSpeed;
@@ -853,11 +1270,11 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
             case Enemystate.Investigating:
                 investigateElapsed = 0f;
-                if (hasKnownPosition && AgentReady())
+                if ((hasKnownPosition || investigatingScent) && AgentReady())
                 {
                     NavMeshAgent.speed = patrolSpeed * 1.3f;
                     NavMeshAgent.stoppingDistance = 0.4f;
-                    RequestDestination(lastKnownPosition, true);
+                    RequestDestination(investigatingScent ? scentInvestigationPosition : lastKnownPosition, true);
                 }
                 break;
 
@@ -899,16 +1316,24 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private bool TryChooseSearchPoint(out Vector3 result)
     {
         result = transform.position;
-        if (!AgentReady() || !hasKnownPosition)
+        if (!AgentReady() || (!hasKnownPosition && !investigatingScent))
             return false;
 
         NavMeshPath path = new NavMeshPath();
+        Vector3 center = investigatingScent ? scentSourcePosition : lastKnownPosition;
         for (int attempt = 0; attempt < 10; attempt++)
         {
             Vector2 offset = UnityEngine.Random.insideUnitCircle * searchRadius;
-            Vector3 candidate = lastKnownPosition + new Vector3(offset.x, 0f, offset.y);
+            Vector3 candidate = center + new Vector3(offset.x, 0f, offset.y);
             if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMeshAgent.areaMask))
                 continue;
+
+            if (investigatingScent && investigatedScent != null && investigatedScent.scentType == ScentEmitter.ScentType.Smoke)
+            {
+                Vector3 fromSource = Vector3.ProjectOnPlane(hit.position - scentSourcePosition, Vector3.up);
+                if (fromSource.magnitude < smokeInspectionDistance - 0.35f)
+                    continue;
+            }
 
             if (NavMeshAgent.CalculatePath(hit.position, path) && path.status == NavMeshPathStatus.PathComplete)
             {
@@ -1021,7 +1446,16 @@ public class EnemyAI : MonoBehaviour, Ishockable
             return;
 
         foreach (AnimatorControllerParameter parameter in animator.parameters)
+        {
             animatorParameters.Add(parameter.nameHash);
+            if (parameter.nameHash == MoveSpeedHash && parameter.type == AnimatorControllerParameterType.Float)
+                usesMoveSpeed = true;
+            if (parameter.nameHash == AttackBlendHash && parameter.type == AnimatorControllerParameterType.Float)
+                usesMeleeTree = animator.HasState(0, MeleeStateHash);
+        }
+        // Contact timing must advance even when the player looks away during a swing.
+        if (usesMeleeTree)
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
     }
 
     protected void SetAnimatorBool(int hash, bool value)
@@ -1054,8 +1488,10 @@ public class EnemyAI : MonoBehaviour, Ishockable
         bool walking = (current == Enemystate.Patrolling && !is_Waiting) || current == Enemystate.Investigating || current == Enemystate.Searching || current == Enemystate.Returning;
         bool chasing = current == Enemystate.Following;
         bool processing = current == Enemystate.Processing;
-        bool idle = (current == Enemystate.Patrolling && is_Waiting) || current == Enemystate.Attack || current == Enemystate.HitReact || (current == Enemystate.Searching && !searchingForPoint);
+        bool idle = (current == Enemystate.Patrolling && is_Waiting) || (current == Enemystate.Attack && !attackInProgress) || current == Enemystate.HitReact || (current == Enemystate.Searching && !searchingForPoint);
 
+        if (usesMoveSpeed)
+            SetAnimatorFloat(MoveSpeedHash, AgentReady() ? NavMeshAgent.velocity.magnitude : 0f, 0.12f);
         SetAnimatorBool(IsIdleHash, idle);
         SetAnimatorBool(IsWalkingHash, walking && !(current == Enemystate.Searching && !searchingForPoint));
         SetAnimatorBool(IsChasingHash, chasing);
@@ -1112,10 +1548,25 @@ public class EnemyAI : MonoBehaviour, Ishockable
             Gizmos.DrawWireSphere(lastKnownPosition, 0.4f);
         }
 
+        if (investigatingScent)
+        {
+            Gizmos.color = new Color(1f, 0.65f, 0.2f);
+            Gizmos.DrawWireSphere(scentSourcePosition, 0.5f);
+            Gizmos.DrawLine(transform.position, scentInvestigationPosition);
+        }
+
         if (Handenemy != null)
         {
             Gizmos.color = Color.red;
             Gizmos.DrawWireSphere(Handenemy.position, attackHitRadius);
+            if (Application.isPlaying && usesMeleeTree)
+            {
+                Vector3 start = transform.position;
+                start.y = Handenemy.position.y;
+                Vector3 end = start + transform.forward * Mathf.Max(0f, AttackRadius - attackHitRadius);
+                Gizmos.DrawLine(start, end);
+                Gizmos.DrawWireSphere(end, attackHitRadius);
+            }
         }
     }
 }
