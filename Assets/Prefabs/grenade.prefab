@@ -159,8 +159,7 @@ MonoBehaviour:
   delay: 3
   Radius: 10
   ExplosiveForce: 2000
-  ExplosiveEffect: {fileID: 1000011797152326, guid: acf39d9f4addf294d93fa56fa373961b,
-    type: 3}
+  ExplosiveEffect: {fileID: 100008, guid: 06736895ea0a4ff408d25e6684dce797, type: 3}
   EnemyLayer:
     serializedVersion: 2
     m_Bits: 16384

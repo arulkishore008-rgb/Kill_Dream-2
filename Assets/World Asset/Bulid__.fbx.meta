@@ -3,7 +3,137 @@ guid: 5ea2282f92ab3f64fa49f15e85ce5b58
 ModelImporter:
   serializedVersion: 24200
   internalIDToNameTable: []
-  externalObjects: {}
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Default_Material
+    second: {fileID: 2100000, guid: 5f47dc1d790257a45a33d46b659136b9, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface1
+    second: {fileID: 2100000, guid: d92d51a9d93543b48b2c237a199119dc, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface2
+    second: {fileID: 2100000, guid: cc8cde5f6f3e69b4c8168de7e84ffe11, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface3
+    second: {fileID: 2100000, guid: b3e61f12bbe917c488ad2e63e92c5b7e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface5
+    second: {fileID: 2100000, guid: 46faa14bfdba9ab4bbe4ec0e4d61f5f1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface6
+    second: {fileID: 2100000, guid: 254687aaf05fce448ab542924ff74bfe, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: aiStandardSurface7
+    second: {fileID: 2100000, guid: 67e820b07b728d044973a680a9492098, type: 2}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert10_BaseColor
+    second: {fileID: 2800000, guid: 2b5b8e1a6d112ee419d2fdeef84e9e69, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert10_Normal
+    second: {fileID: 2800000, guid: c5acbd34f8b34f24488ea35dd2262a52, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert10_Roughness
+    second: {fileID: 2800000, guid: bd7b639af415c6c45b44eb4816a9533d, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert11_BaseColor
+    second: {fileID: 2800000, guid: beab14814bc98574c95045c7a3a584e7, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert11_Normal
+    second: {fileID: 2800000, guid: 0654459c5d0c442419d5c3710b87fa31, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert11_Roughness
+    second: {fileID: 2800000, guid: 0663451d1d2c9d342b1a9bb9cb0c9a92, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert12_BaseColor
+    second: {fileID: 2800000, guid: 964a9a375f92e2d46bca995ea9357126, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert12_Normal
+    second: {fileID: 2800000, guid: 6932cff1ee984814abe60664fff4c6ef, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert12_Roughness
+    second: {fileID: 2800000, guid: 78289780013109b42973f3854b8aeb0b, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert13_BaseColor
+    second: {fileID: 2800000, guid: 17141cc4778d9454fbc888f70c4d6168, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert13_Normal
+    second: {fileID: 2800000, guid: b337625dcc62c0d43a2f628a56c89e25, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert13_Roughness
+    second: {fileID: 2800000, guid: fb97182f555f2954899c4566a0006f48, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert14_BaseColor
+    second: {fileID: 2800000, guid: beac0968533e0694caf341aa55eb3a61, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert14_Metallic
+    second: {fileID: 2800000, guid: f3337600bbc05564995d643ee35a75e3, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert14_Normal
+    second: {fileID: 2800000, guid: 8c6e5f1096478d24a8e1e35ac22fc96a, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert14_Roughness
+    second: {fileID: 2800000, guid: 0584459bc4a118d4c9e39cd0c38cd09a, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert15_BaseColor
+    second: {fileID: 2800000, guid: d75ff811f62347949a6bd7ece78c95aa, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert15_Normal
+    second: {fileID: 2800000, guid: 2aba086637dd79a4db8e17632a5eab9c, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: Mesh_lambert15_Roughness
+    second: {fileID: 2800000, guid: 02ecdad5a78e8c944b664a4e2f10e603, type: 3}
   materials:
     materialImportMode: 2
     materialName: 0

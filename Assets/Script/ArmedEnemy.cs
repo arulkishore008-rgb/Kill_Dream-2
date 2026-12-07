@@ -12,12 +12,32 @@ public class ArmedEnemy : EnemyAI
     [SerializeField] private AudioSource shotAudio;
     [Min(0f)] public float shotDamage = 10f;
     [Min(1f)] public float bulletRange = 45f;
-    [Range(0f, 15f)] public float spreadDegrees = 2.2f;
-    [Range(0f, 10f)] public float movingSpreadBonus = 1.1f;
-    [Min(0.05f)] public float aimTime = 0.5f;
-    [Min(0.05f)] public float shotInterval = 0.16f;
+    [Range(0f, 15f)] public float spreadDegrees = 3f;
+    [Range(0f, 10f)] public float movingSpreadBonus = 3f;
+    [Min(0.05f)] public float aimTime = 0.8f;
+    [Min(0.05f)] public float shotInterval = 0.2f;
     [Range(1, 12)] public int shotsPerBurst = 3;
-    [Min(0.05f)] public float BurstCooldown = 0.9f;
+    [Min(0.05f)] public float BurstCooldown = 1.5f;
+    [Min(0f)] public float burstCooldownJitter = 0.7f;
+
+    [Header("Dynamic Aim Accuracy")]
+    [Range(0f, 25f)] public float maxSpread = 12f;
+    [Min(0.1f)] public float aimTrackingSpeed = 4f;
+    [Min(0.1f)] public float accuracyBuildUpTime = 2.5f;
+    [Range(0f, 15f)] public float playerMovementSpreadBonus = 6f;
+    [Min(0.1f)] public float speedForMaxMovementPenalty = 8f;
+    public bool forceFirstShotMiss = true;
+    [Min(0f)] public float warningResetTime = 1.25f;
+    [Min(0.05f)] public float warningClearance = 0.35f;
+    [SerializeField] private bool debugAimAccuracy;
+
+    private Vector3 trackedAimPosition;
+    private Vector3 previousPlayerPosition;
+    private float lateralPlayerSpeed;
+    private float aimExposure;
+    private float lostSightAt = float.NegativeInfinity;
+    private bool trackingAim;
+    private bool warningShotPending = true;
 
     [Header("Combat Distance")]
     [Min(1f)] public float CombatRange = 15f;
@@ -47,7 +67,10 @@ public class ArmedEnemy : EnemyAI
     private Transform aimPlayer;
     private Collider aimCollider;
 
-    public Vector3 AimTargetPosition
+    public Vector3 AimTargetPosition => trackingAim && CurrentState == Enemystate.Attack && !IsDead()
+        ? trackedAimPosition : PlayerBodyAimPosition;
+
+    private Vector3 PlayerBodyAimPosition
     {
         get
         {
@@ -65,6 +88,7 @@ public class ArmedEnemy : EnemyAI
         if (aimPlayer != player)
         {
             aimPlayer = player;
+            ResetAimTracking(true);
             aimCollider = null;
             float largest = -1f;
             if (player != null)
@@ -77,8 +101,10 @@ public class ArmedEnemy : EnemyAI
                     aimCollider = candidate;
                 }
         }
+        // The player pivot may be at the hips/camera instead of the feet.
+        // Keep inherited perception and ranged shots aimed at its real body.
         if (player != null && aimCollider != null && aimCollider.enabled)
-            playerTargetHeight = AimTargetPosition.y - player.position.y;
+            playerTargetHeight = PlayerBodyAimPosition.y - player.position.y;
     }
 
     private static readonly int AIStateHash = Animator.StringToHash("AIState");
@@ -116,6 +142,7 @@ public class ArmedEnemy : EnemyAI
 
         if (animator != null)
         {
+            // Navigation remains the only owner of world movement and rotation.
             animator.applyRootMotion = false;
             weaponPresentation = animator.GetComponent<KillDream.KDArmedAimPitch>();
             if (animator.runtimeAnimatorController != null && !string.IsNullOrEmpty(upperBodyLayerName))
@@ -132,11 +159,37 @@ public class ArmedEnemy : EnemyAI
             Debug.LogWarning($"{name}: Assign a Fire Point for accurate weapon muzzle positioning.", this);
     }
 
+    private bool aimDriverWasEnabled;
+
+    protected override void OnTakedownLockChanged(bool locked)
+    {
+        if (weaponPresentation == null) return;
+        if (locked)
+        {
+            aimDriverWasEnabled = weaponPresentation.enabled;
+            weaponPresentation.enabled = false;
+        }
+        else weaponPresentation.enabled = aimDriverWasEnabled;
+    }
+
+    protected override void OnDeathStarted()
+    {
+        remainingShots = 0;
+        movingToCombatPoint = false;
+        if (weaponPresentation != null) weaponPresentation.enabled = false;
+        if (animator != null && animator.isActiveAndEnabled && upperBodyLayerIndex >= 0)
+            animator.SetLayerWeight(upperBodyLayerIndex, 0f);
+    }
+
     public override void Update()
     {
+        if (IsBeingTakenDown || HasActiveRagdoll) return;
         RefreshAimTarget();
         base.Update();
+        if (HasActiveRagdoll || (IsDead() && animator != null && !animator.isActiveAndEnabled)) return;
 
+        // The base AI returns early after death; the presentation layer must
+        // still fade out so a firing/aim pose cannot override the death clip.
         bool aiming = !IsDead() && CurrentState == Enemystate.Attack;
         SetAnimatorInt(AIStateHash, (int)CurrentState);
         SetAnimatorBool(IsAimingHash, aiming);
@@ -147,7 +200,7 @@ public class ArmedEnemy : EnemyAI
             SetAnimatorBool(IsFiringHash, false);
         }
 
-        if (animator != null && upperBodyLayerIndex >= 0)
+        if (animator != null && animator.isActiveAndEnabled && upperBodyLayerIndex >= 0)
         {
             float targetWeight = aiming ? 1f : 0f;
             animator.SetLayerWeight(upperBodyLayerIndex,
@@ -185,10 +238,14 @@ public class ArmedEnemy : EnemyAI
     protected override void UpdateAttack()
     {
         if (player == null || !AgentReady())
+        {
+            LoseAimTracking();
             return;
+        }
 
         if (!HasVisualContact)
         {
+            LoseAimTracking();
             remainingShots = 0;
             movingToCombatPoint = false;
             StopAgent();
@@ -207,7 +264,8 @@ public class ArmedEnemy : EnemyAI
         NavMeshAgent.updateRotation = false;
         NavMeshAgent.speed = combatMoveSpeed;
         NavMeshAgent.stoppingDistance = Mathf.Min(positionTolerance, 0.3f);
-        FacePosition(player.position);
+        UpdateAimTracking();
+        FacePosition(AimTargetPosition);
 
         UpdateCombatMovement(distance);
         UpdateBurstFire();
@@ -220,6 +278,7 @@ public class ArmedEnemy : EnemyAI
 
         if (nextState == Enemystate.Attack)
         {
+            ResetAimTracking(true);
             remainingShots = 0;
             movingToCombatPoint = false;
             nextBurstTime = Time.time + aimTime;
@@ -241,6 +300,8 @@ public class ArmedEnemy : EnemyAI
         }
         else
         {
+            if (previousState == Enemystate.Attack)
+                ResetAimTracking(true);
             remainingShots = 0;
             movingToCombatPoint = false;
         }
@@ -400,9 +461,110 @@ public class ArmedEnemy : EnemyAI
         return length;
     }
 
+    private void ResetAimTracking(bool resetWarning)
+    {
+        trackingAim = false;
+        aimExposure = 0f;
+        lateralPlayerSpeed = 0f;
+        lostSightAt = float.NegativeInfinity;
+        if (resetWarning)
+            warningShotPending = true;
+    }
+
+    private void LoseAimTracking()
+    {
+        if (trackingAim)
+            lostSightAt = Time.time;
+        trackingAim = false;
+        aimExposure = 0f;
+        lateralPlayerSpeed = 0f;
+        remainingShots = 0;
+    }
+
+    private void UpdateAimTracking()
+    {
+        Vector3 actualTarget = PlayerBodyAimPosition;
+        if (!trackingAim)
+        {
+            if (!float.IsNegativeInfinity(lostSightAt) &&
+                Time.time - lostSightAt >= warningResetTime)
+                warningShotPending = true;
+
+            trackingAim = true;
+            trackedAimPosition = actualTarget;
+            previousPlayerPosition = player.position;
+            lateralPlayerSpeed = 0f;
+            aimExposure = 0f;
+            lostSightAt = float.NegativeInfinity;
+            float readyAt = Time.time + Mathf.Max(0.05f, aimTime);
+            nextShotTime = Mathf.Max(nextShotTime, readyAt);
+            nextBurstTime = Mathf.Max(nextBurstTime, readyAt);
+            return;
+        }
+
+        float dt = Time.deltaTime;
+        if (dt <= 0f) return;
+
+        Vector3 velocity = (player.position - previousPlayerPosition) / dt;
+        previousPlayerPosition = player.position;
+        Vector3 towardPlayer = actualTarget - transform.position;
+        towardPlayer.y = 0f;
+        Vector3 sidewaysAndVertical = towardPlayer.sqrMagnitude > 0.001f
+            ? Vector3.ProjectOnPlane(velocity, towardPlayer.normalized) : velocity;
+        float movementBlend = 1f - Mathf.Exp(-10f * dt);
+        lateralPlayerSpeed = Mathf.Lerp(lateralPlayerSpeed, sidewaysAndVertical.magnitude, movementBlend);
+        float aimBlend = 1f - Mathf.Exp(-Mathf.Max(0.1f, aimTrackingSpeed) * dt);
+        trackedAimPosition = Vector3.Lerp(trackedAimPosition, actualTarget, aimBlend);
+        aimExposure = Mathf.Min(Mathf.Max(0.1f, accuracyBuildUpTime), aimExposure + dt);
+
+        if (debugAimAccuracy)
+        {
+            Vector3 origin = firePoint != null ? firePoint.position : transform.position + Vector3.up * eyeHeight;
+            Debug.DrawLine(origin, actualTarget, Color.cyan);
+            Debug.DrawLine(origin, trackedAimPosition, Color.yellow);
+        }
+    }
+
+    private float CalculateDynamicSpread()
+    {
+        float focus = Mathf.Clamp01(aimExposure / Mathf.Max(0.1f, accuracyBuildUpTime));
+        float baseSpread = Mathf.Lerp(Mathf.Max(maxSpread, spreadDegrees), spreadDegrees, focus);
+        float movement = Mathf.Clamp01(lateralPlayerSpeed / Mathf.Max(0.1f, speedForMaxMovementPenalty));
+        float spread = baseSpread + movement * playerMovementSpreadBonus;
+        if (AgentReady() && NavMeshAgent.velocity.sqrMagnitude > 0.25f)
+            spread += movingSpreadBonus;
+        return Mathf.Clamp(spread, 0f, 25f);
+    }
+
+    private Vector3 GetWarningShotDirection(Vector3 origin, Vector3 fallback)
+    {
+        Vector3 center = PlayerBodyAimPosition;
+        float radius = 0.6f;
+        if (aimCollider != null && aimCollider.enabled)
+        {
+            Bounds bounds = aimCollider.bounds;
+            center = bounds.center;
+            radius = bounds.extents.magnitude;
+        }
+
+        Vector3 offset = center - origin;
+        float distance = offset.magnitude;
+        Vector3 forward = distance > 0.001f ? offset / distance : fallback;
+        Vector3 side = Vector3.Cross(Vector3.up, forward);
+        if (side.sqrMagnitude < 0.001f)
+            side = Vector3.Cross(Vector3.right, forward);
+        side.Normalize();
+        if (Random.value < 0.5f) side = -side;
+
+        float angle = Mathf.Asin(Mathf.Clamp((radius + warningClearance) /
+            Mathf.Max(0.001f, distance), 0f, 1f));
+        return (forward * Mathf.Cos(angle) + side * Mathf.Sin(angle)).normalized;
+    }
+
     private void UpdateBurstFire()
     {
-        if (Time.time < nextShotTime || Time.time < nextBurstTime)
+        if (!trackingAim || !HasVisualContact || IsDead() ||
+            Time.time < nextShotTime || Time.time < nextBurstTime)
             return;
 
         if (remainingShots <= 0)
@@ -413,7 +575,7 @@ public class ArmedEnemy : EnemyAI
         nextShotTime = Time.time + shotInterval;
 
         if (remainingShots <= 0)
-            nextBurstTime = Time.time + BurstCooldown + Random.Range(0f, 0.2f);
+            nextBurstTime = Time.time + Mathf.Max(0.05f, BurstCooldown) + Random.Range(0f, Mathf.Max(0f, burstCooldownJitter));
     }
 
     private void ShootBullet()
@@ -426,12 +588,15 @@ public class ArmedEnemy : EnemyAI
         if (targetDirection.sqrMagnitude < 0.001f)
             return;
 
-        float spread = spreadDegrees;
-        if (AgentReady() && NavMeshAgent.velocity.sqrMagnitude > 0.25f)
-            spread += movingSpreadBonus;
+        float spread = CalculateDynamicSpread();
+        bool warningShot = forceFirstShotMiss && warningShotPending;
+        warningShotPending = false;
 
         Quaternion aim = Quaternion.LookRotation(targetDirection.normalized);
-        Vector3 shotDirection = aim * Quaternion.Euler(Random.Range(-spread, spread), Random.Range(-spread, spread), 0f) * Vector3.forward;
+        Vector2 deviation = Random.insideUnitCircle * spread;
+        Vector3 shotDirection = warningShot
+            ? GetWarningShotDirection(muzzlePosition, targetDirection.normalized)
+            : aim * Quaternion.Euler(deviation.x, deviation.y, 0f) * Vector3.forward;
 
         if (muzzleFlash != null)
             muzzleFlash.Play();
@@ -461,10 +626,11 @@ public class ArmedEnemy : EnemyAI
 
         if (closestCollider != null)
         {
-            if (impactEffect != null)
+            bool hitPlayer = player != null && (closestCollider.transform == player || closestCollider.transform.IsChildOf(player));
+            if (impactEffect != null && !(warningShot && hitPlayer))
                 Instantiate(impactEffect, closestPoint, Quaternion.LookRotation(-shotDirection));
 
-            if (closestCollider.transform == player || closestCollider.transform.IsChildOf(player))
+            if (hitPlayer && !warningShot)
             {
                 IEnemyRangedDamageable rangedHealth = closestCollider.GetComponentInParent<IEnemyRangedDamageable>();
                 if (rangedHealth != null)
@@ -476,6 +642,10 @@ public class ArmedEnemy : EnemyAI
                         existingHealth.ReceiveEnemyMeleeDamage(shotDamage, closestPoint);
                     else
                     {
+                        // This project's FPS player already owns its health.
+                        // Preserve custom receivers when present; otherwise use
+                        // that existing health API, without requiring another
+                        // damage component or applying the same hit twice.
                         fpsmovement playerHealth = closestCollider.GetComponentInParent<fpsmovement>();
                         if (playerHealth != null)
                             playerHealth.TakeDamage(shotDamage);
@@ -492,8 +662,8 @@ public class ArmedEnemy : EnemyAI
         if (weaponPresentation != null)
             weaponPresentation.ShowShot(muzzlePosition, closestPoint);
 
-        if (debugCombatMovement)
-            Debug.DrawRay(muzzlePosition, shotDirection * (float.IsInfinity(closestDistance) ? bulletRange : closestDistance), Color.red, 0.4f);
+        if (debugCombatMovement || debugAimAccuracy)
+            Debug.DrawRay(muzzlePosition, shotDirection * (float.IsInfinity(closestDistance) ? bulletRange : closestDistance), warningShot ? Color.green : Color.red, 0.4f);
     }
 
     protected override void UpdateAnimatorState()

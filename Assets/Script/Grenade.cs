@@ -30,6 +30,8 @@ public class Grenade : MonoBehaviour
 
     public void Explode()
     {
+        SoundManager.MakeNoise(transform.position, 25f, gameObject);
+
         if (!armed || exploded) return;
         exploded = true;
         Vector3 center = transform.position;

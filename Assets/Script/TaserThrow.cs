@@ -20,8 +20,9 @@ public class TaserThrow : MonoBehaviour
         TriggerAreaShock();
     }
 
-    private void TriggerAreaShock()
+    public void TriggerAreaShock()
     {
+        if (hasDischarged) return;
         hasDischarged = true;
 
         if (electricalSparksEffect != null)

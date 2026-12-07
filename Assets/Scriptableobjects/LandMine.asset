@@ -13,11 +13,8 @@ MonoBehaviour:
   m_Name: LandMine
   m_EditorClassIdentifier: Assembly-CSharp::Items
   Weapon_names: LandMine
-  weapon_Damage: 0
-  weapon_Range: 0
   Prefab: {fileID: 5292362912814829778, guid: b96c7059f1654a242a5e7e8bccfec54e, type: 3}
-  IsStackable: 0
-  maxStacksize: 4
+  maxStacksize: 2
   icon: {fileID: 21300000, guid: 658f8c4291feb3c45921cee3a500ddc2, type: 3}
-  IsThrowable: 0
-  handPrefab: {fileID: 5292362912814829778, guid: 4d1d94e92065dcd4a8384dc84ddc0758, type: 3}
+  handPrefab: {fileID: 5292362912814829778, guid: 4d1d94e92065dcd4a8384dc84ddc0758,
+    type: 3}

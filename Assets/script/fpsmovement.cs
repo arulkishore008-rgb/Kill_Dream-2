@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
 
 [RequireComponent(typeof(Rigidbody))]
 public class fpsmovement : MonoBehaviour
@@ -38,6 +39,26 @@ public class fpsmovement : MonoBehaviour
     public float Jumpchecklength = 0.2f;
     public float groundCheckRadius = 0.18f;
 
+    [Header("Sprint Stamina")]
+    [Min(0.01f)] public float maxStamina = 100f;
+    [Min(0.01f)] public float staminaDrainRate = 20f;
+    [Min(0f)] public float staminaRechargeRate = 15f;
+    [Min(0f)] public float staminaRechargeDelay = 1.5f;
+    [Range(0.01f, 1f)] public float staminaRecoveryFraction = 0.25f;
+    [SerializeField] private float currentStamina;
+    private float staminaRechargeTimer;
+    private bool staminaExhausted;
+    public float CurrentStamina => currentStamina;
+    public bool IsStaminaExhausted => staminaExhausted;
+
+    [Header("Stamina UI")]
+    [SerializeField] private Slider staminaBar;
+    [SerializeField] private Image staminaBarFill;
+    [Min(0.1f)] public float staminaBarLerpSpeed = 10f;
+    public Color staminaReadyColor = new Color(0.35f, 0.8f, 0.42f);
+    public Color staminaLowColor = new Color(0.91f, 0.69f, 0.31f);
+    public Color staminaEmptyColor = new Color(0.89f, 0.26f, 0.25f);
+
     [Header("Crouch")]
     public KeyCode crouchKey = KeyCode.C;
     public bool toggleCrouch = true;
@@ -69,6 +90,55 @@ public class fpsmovement : MonoBehaviour
     public float SprintVignette = 0.22f;
     public float VignetteSpeed = 7f;
 
+    public enum TakedownPhase
+    {
+        None,
+        Aligning,
+        Stabbing,
+        Impact,
+        Holding,
+        Withdrawal,
+        Recovery
+    }
+
+    [Header("Takedown Camera Effects")]
+    public bool enableTakedownEffects = true;
+    public Vector3 takedownCameraOffset = new Vector3(0.08f, 0.33f, -0.24f);
+    [Range(-30f, 45f)] public float takedownDownwardPitch = 8f;
+    [Min(0.1f)] public float takedownCameraTransitionSpeed = 8f;
+    [Min(0.1f)] public float takedownRecoverySpeed = 5f;
+    public bool checkTakedownCameraClearance = true;
+    public LayerMask takedownCameraObstacleMask = ~0;
+    [Min(0.01f)] public float takedownCameraClearanceRadius = 0.08f;
+
+    [Header("Takedown FOV")]
+    [Range(1f, 179f)] public float takedownFOV = 75f;
+    [Range(1f, 179f)] public float takedownImpactFOV = 70f;
+    [Range(1f, 179f)] public float takedownHoldFOV = 72f;
+    [Range(1f, 179f)] public float takedownWithdrawalFOV = 76f;
+    [Min(0.1f)] public float takedownFOVSpeed = 14f;
+    [Min(0f)] public float takedownWithdrawalVisualHold = 0.12f;
+
+    [Header("Takedown Vignette")]
+    public Volume takedownVolume;
+    public Color takedownVignetteColor = new Color(0.5f, 0f, 0f, 1f);
+    [Range(0f, 1f)] public float takedownVignetteIntensity = 0.35f;
+    [Range(0.01f, 1f)] public float takedownVignetteSmoothness = 0.65f;
+    [Min(0.1f)] public float takedownVignetteInSpeed = 10f;
+    [Min(0.1f)] public float takedownVignetteOutSpeed = 7f;
+
+    [Header("Takedown Camera Shake")]
+    [Min(0f)] public float alignmentShakeAmount = 0.008f;
+    [Min(0f)] public float alignmentShakeDuration = 0.10f;
+    [Min(0f)] public float alignmentShakeRotation = 0.3f;
+    [Min(0f)] public float impactShakeAmount = 0.025f;
+    [Min(0f)] public float impactShakeDuration = 0.18f;
+    [Min(0f)] public float impactShakeRotation = 1.2f;
+    [Min(0f)] public float withdrawalShakeAmount = 0.015f;
+    [Min(0f)] public float withdrawalShakeDuration = 0.15f;
+    [Min(0f)] public float withdrawalShakeRotation = 0.7f;
+    [Min(0.1f)] public float takedownShakeFrequency = 25f;
+
     [Header("Weapon System - Controlled by Inventorynew")]
     public LayerMask ShootLayers = ~0;
     public float recoilRecovery = 12f;
@@ -85,13 +155,38 @@ public class fpsmovement : MonoBehaviour
 
 
     [Header("Takedown")]
-    public float takedownDistance = 2.5f;
-    public float takedownRadius = 0.35f;
+    [HideInInspector] public float takedownDistance = 2.5f;
+    [Min(0.1f)] public float takedownRadius = 2.5f;
+    [Range(90f, 180f)] public float takedownBehindAngle = 120f;
+    public bool logTakedownChecks = true;
     public float raylength = 5f;
+
+    [Header("Physics Object Interaction")]
+    public LayerMask ThrowableLayer;
+    public KeyCode propThrowKey = KeyCode.G;
+    public KeyCode propDropKey = KeyCode.H;
+    [Min(0.1f)] public float propPickupRange = 3f;
+    [Min(0.1f)] public float propHoldDistance = 1.8f;
+    public float propHoldHeight = -0.25f;
+    [Min(0.1f)] public float propFollowSpeed = 12f;
+    [Min(0.1f)] public float propMaxFollowVelocity = 10f;
+    [Min(0.1f)] public float propFollowAcceleration = 50f;
+    [Min(0.1f)] public float propMaxMass = 20f;
+    [Min(0.1f)] public float propMaxCarryDistance = 4f;
+    [Min(0f)] public float propThrowForce = 12f;
+    [Min(0f)] public float propUpwardForce = 2f;
+    [Min(0f)] public float propThrowSpin = 2f;
+    [Min(0f)] public float propObstructionGrace = 0.2f;
+    private Rigidbody heldProp;
+    private bool propOriginalGravity;
+    private float propBlockedTime;
+    public bool IsHoldingProp => heldProp != null;
 
     [Header("Health")]
     public float MaxHealth = 100f;
     public float CurrentHealth = 100f;
+    [Header("Health UI")]
+    [SerializeField] private Slider healthBar;
 
     [Header("Optional Camera Shake")]
     public float JumpshakeDuration = 0.16f;
@@ -118,6 +213,18 @@ public class fpsmovement : MonoBehaviour
     private Wallrunning wallrun;
     private Vignette vignette;
     private Vector3 cameraRestPosition;
+    private Vector3 cameraBasePosition;
+    private TakedownPhase takedownPhase;
+    private float takedownCameraWeight;
+    private float takedownImpactRemaining;
+    private float takedownReleaseRemaining;
+    private float takedownShakeElapsed;
+    private float takedownShakeLength;
+    private float takedownShakePositionAmount;
+    private float takedownShakeRotationAmount;
+    private Vignette takedownVignette;
+    private Volume configuredTakedownVolume;
+    private bool cameraInitialized;
     private Vector2 moveInput;
     private float yaw;
     private float pitch;
@@ -135,6 +242,8 @@ public class fpsmovement : MonoBehaviour
     private bool hasIdleParameter;
     private bool hasSprintParameter;
     private bool hasJumpParameter;
+    private bool hasGrapplingParameter;
+    private static readonly int IsGrapplingHash = Animator.StringToHash("IsGrappling");
 
     private void Awake()
     {
@@ -166,6 +275,9 @@ public class fpsmovement : MonoBehaviour
         }
 
         cameraRestPosition = camHolder.localPosition;
+        cameraBasePosition = cameraRestPosition;
+        cameraInitialized = true;
+        InitializeTakedownVolume();
         if (weaponRoot != null)
         {
             weaponHipPosition = weaponRoot.localPosition;
@@ -179,7 +291,14 @@ public class fpsmovement : MonoBehaviour
         if (globalvolume != null && globalvolume.profile != null)
             globalvolume.profile.TryGet(out vignette);
 
-        if (Interactive_img != null) Interactive_img.SetActive(false);
+        if (Interactive_img != null &&
+            (Interactive_img.GetComponentInChildren<UnityEngine.EventSystems.EventSystem>(true) != null ||
+             Interactive_img.GetComponent<RectTransform>() == null))
+        {
+            Debug.LogWarning("[Takedown] Interactive_img must be a UI prompt. Leaving the assigned object active state alone.", this);
+            Interactive_img = null;
+        }
+        SetTakedownPrompt(false);
         if (anim != null)
         {
             anim.applyRootMotion = false;
@@ -189,12 +308,15 @@ public class fpsmovement : MonoBehaviour
                 if (p.name == "isIdle" && p.type == AnimatorControllerParameterType.Bool) hasIdleParameter = true;
                 if (p.name == "isSprinting" && p.type == AnimatorControllerParameterType.Bool) hasSprintParameter = true;
                 if (p.name == "isJumping" && p.type == AnimatorControllerParameterType.Bool) hasJumpParameter = true;
+                if (p.nameHash == IsGrapplingHash && p.type == AnimatorControllerParameterType.Bool) hasGrapplingParameter = true;
                 if (p.name == "IsAirborne" && p.type == AnimatorControllerParameterType.Bool) hasAirborneParameter = true;
                 if (p.name == "IsCrouching" && p.type == AnimatorControllerParameterType.Bool) hasCrouchingParameter = true;
                 if (p.name == "CrouchSpeed" && p.type == AnimatorControllerParameterType.Float) hasCrouchSpeedParameter = true;
             }
         }
-        CurrentHealth = Mathf.Clamp(CurrentHealth, 0f, MaxHealth);
+        CurrentHealth = Mathf.Clamp(CurrentHealth, 0f, Mathf.Max(0f, MaxHealth));
+        currentStamina = Mathf.Max(0.01f, maxStamina);
+        InitializeStatusBars();
     }
 
     private void OnEnable()
@@ -205,26 +327,36 @@ public class fpsmovement : MonoBehaviour
 
     private void Update()
     {
-        Interactable();
         UpdateGrounded();
         HandleCrouchInput();
         ReadInput();
         Look();
+        ThrowObjects();
         UpdateAiming();
         HandleShooting();
-        HandleTakedown();
+        if (!HandleTakedown()) Interactable();
         UpdateAnimation();
+        UpdateStatusBars(Time.deltaTime);
+    }
+
+    private float blastRecoveryUntil;
+
+    public void ApplyBlastKnockback(Vector3 velocityChange, float recoveryDuration)
+    {
+        if (rb == null || rb.isKinematic || IsTakedownLocked || IsGrappling ||
+            (wallrun != null && wallrun.IsWallrunning)) return;
+        DropProp();
+        blastRecoveryUntil = Mathf.Max(blastRecoveryUntil, Time.time + Mathf.Max(0f, recoveryDuration));
+        jumpQueued = false;
+        IsSprinting = false;
+        rb.AddForce(velocityChange, ForceMode.VelocityChange);
     }
 
     private void FixedUpdate()
     {
+        CarryProp();
+        if (IsTakedownLocked || Time.time < blastRecoveryUntil) { jumpQueued = false; return; }
         UpdateCrouchCollider();
-        if (IsTakedownLocked)
-        {
-            rb.linearVelocity = new Vector3(0f, rb.linearVelocity.y, 0f);
-
-            return;
-        }
 
         if (IsGrappling) return; // GrappleHook moves the Rigidbody while hooked.
         if (wallrun != null && wallrun.IsWallrunning) return; // Wallrunning owns horizontal velocity.
@@ -263,12 +395,13 @@ public class fpsmovement : MonoBehaviour
     {
         if (camHolder == null || Camera == null) return;
         float dt = Time.deltaTime;
+        UpdateTakedownEffects(dt);
         Vector3 planarVelocity = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
         float planarSpeed = planarVelocity.magnitude;
         float movementWeight = Canjump ? Mathf.Clamp01(planarSpeed / Mathf.Max(0.1f, walkspeed)) : 0f;
 
         Vector3 targetOffset = Vector3.zero;
-        if (movementWeight > 0.05f && !IsGrappling)
+        if (movementWeight > 0.05f && !IsGrappling && !IsTakedownLocked)
         {
             Timer += dt * bobSpeed * (IsSprinting ? 1.4f : 1f);
             float bobScale = IsAiming ? 0.3f : 1f;
@@ -281,29 +414,245 @@ public class fpsmovement : MonoBehaviour
         {
             shakeRemaining -= dt;
             CameraShakeTimer += dt;
-            targetOffset.y += Mathf.Sin(CameraShakeTimer * JumpShakeSpeed) * JumpShakeAmount * Mathf.Clamp01(shakeRemaining / Mathf.Max(0.01f, JumpshakeDuration));
+            if (!IsTakedownLocked)
+                targetOffset.y += Mathf.Sin(CameraShakeTimer * JumpShakeSpeed) * JumpShakeAmount * Mathf.Clamp01(shakeRemaining / Mathf.Max(0.01f, JumpshakeDuration));
         }
         float crouchCameraOffset = bodyCapsule != null && standingCapsuleHeight > 0f
             ? (standingCapsuleHeight - bodyCapsule.height) * crouchCameraMultiplier
             : 0f;
         Vector3 desiredCameraPosition = cameraRestPosition + targetOffset + Vector3.down * crouchCameraOffset;
-        camHolder.localPosition = Vector3.Lerp(camHolder.localPosition, desiredCameraPosition, 1f - Mathf.Exp(-cameraPositionSmooth * dt));
+        cameraBasePosition = Vector3.Lerp(cameraBasePosition, desiredCameraPosition, 1f - Mathf.Exp(-cameraPositionSmooth * dt));
+        SampleTakedownShake(dt, out Vector3 positionShake, out Vector3 rotationShake);
+        Vector3 cinematicOffset = takedownCameraOffset * takedownCameraWeight + positionShake;
+        camHolder.localPosition = cameraBasePosition + LimitTakedownCameraOffset(cinematicOffset);
 
         float wantedTilt = 0f;
         if (wallrun != null && wallrun.IsWallrunning)
             wantedTilt = wallrun.wallleft ? -Maxtilt : wallrun.wallright ? Maxtilt : 0f;
         currentTilt = Mathf.Lerp(currentTilt, wantedTilt, 1f - Mathf.Exp(-Tiltspeed * dt));
         currentRecoil = Mathf.MoveTowards(currentRecoil, 0f, recoilRecovery * dt);
-        camHolder.localRotation = Quaternion.Euler(pitch - currentRecoil, 0f, currentTilt);
+        float cameraPitch = Mathf.Lerp(pitch - currentRecoil, takedownDownwardPitch, takedownCameraWeight);
+        float cameraTilt = Mathf.Lerp(currentTilt, 0f, takedownCameraWeight);
+        camHolder.localRotation = Quaternion.Euler(new Vector3(cameraPitch, 0f, cameraTilt) + rotationShake);
 
         float wantedFOV = IsAiming ? AimFOV : IsSprinting ? SprintFOV : CurrentFOV;
-        Camera.fieldOfView = Mathf.Lerp(Camera.fieldOfView, wantedFOV + fovKick, 1f - Mathf.Exp(-SprintFOV_Timer * dt));
+        TakedownPhase visualPhase = GetTakedownVisualPhase();
+        bool cinematic = IsCinematicPhase(visualPhase);
+        float fovTarget = cinematic ? GetTakedownFOV(visualPhase) : wantedFOV + fovKick;
+        float fovSpeed = cinematic ? takedownFOVSpeed : takedownPhase == TakedownPhase.Recovery ? takedownRecoverySpeed : SprintFOV_Timer;
+        Camera.fieldOfView = Mathf.Lerp(Camera.fieldOfView, Mathf.Clamp(fovTarget, 1f, 179f), 1f - Mathf.Exp(-Mathf.Max(0.1f, fovSpeed) * dt));
         fovKick = Mathf.MoveTowards(fovKick, 0f, 16f * dt);
         if (vignette != null)
         {
             float target = IsSprinting ? SprintVignette : 0f;
             vignette.intensity.value = Mathf.Lerp(vignette.intensity.value, target, 1f - Mathf.Exp(-VignetteSpeed * dt));
         }
+    }
+
+    private void InitializeTakedownVolume()
+    {
+        if (takedownVolume == null || takedownVolume == globalvolume) return;
+        configuredTakedownVolume = takedownVolume;
+        configuredTakedownVolume.weight = 0f;
+        VolumeProfile profile = configuredTakedownVolume.profile;
+        if (profile == null) return;
+        if (!profile.TryGet(out takedownVignette))
+            takedownVignette = profile.Add<Vignette>(false);
+        takedownVignette.active = true;
+        ApplyTakedownVignetteSettings();
+    }
+
+    private void ApplyTakedownVignetteSettings()
+    {
+        if (takedownVignette == null) return;
+        takedownVignette.color.Override(takedownVignetteColor);
+        takedownVignette.intensity.Override(Mathf.Clamp01(takedownVignetteIntensity));
+        takedownVignette.smoothness.Override(Mathf.Clamp(takedownVignetteSmoothness, 0.01f, 1f));
+    }
+
+    public void SetTakedownPhase(TakedownPhase phase)
+    {
+        if (!enableTakedownEffects || !isActiveAndEnabled || phase == TakedownPhase.None)
+        {
+            ResetTakedownEffects();
+            return;
+        }
+        if (phase == takedownPhase) return;
+        TakedownPhase previous = takedownPhase;
+        takedownPhase = phase;
+        takedownReleaseRemaining = 0f;
+        switch (phase)
+        {
+            case TakedownPhase.Aligning:
+                takedownImpactRemaining = 0f;
+                takedownShakeLength = 0f;
+                break;
+            case TakedownPhase.Stabbing:
+                StartTakedownShake(alignmentShakeAmount, alignmentShakeRotation, alignmentShakeDuration);
+                break;
+            case TakedownPhase.Impact:
+                takedownImpactRemaining = Mathf.Max(0.06f, impactShakeDuration);
+                StartTakedownShake(impactShakeAmount, impactShakeRotation, impactShakeDuration);
+                break;
+            case TakedownPhase.Withdrawal:
+                StartTakedownShake(withdrawalShakeAmount, withdrawalShakeRotation, withdrawalShakeDuration);
+                break;
+            case TakedownPhase.Recovery:
+                if (previous == TakedownPhase.Withdrawal)
+                    takedownReleaseRemaining = Mathf.Max(0f, takedownWithdrawalVisualHold);
+                break;
+        }
+    }
+
+    private TakedownPhase GetTakedownVisualPhase()
+    {
+        return takedownPhase == TakedownPhase.Recovery && takedownReleaseRemaining > 0f
+            ? TakedownPhase.Withdrawal : takedownPhase;
+    }
+
+    private static bool IsCinematicPhase(TakedownPhase phase)
+    {
+        return phase != TakedownPhase.None && phase != TakedownPhase.Recovery;
+    }
+
+    private float GetTakedownFOV(TakedownPhase phase)
+    {
+        switch (phase)
+        {
+            case TakedownPhase.Impact: return takedownImpactFOV;
+            case TakedownPhase.Holding: return takedownHoldFOV;
+            case TakedownPhase.Withdrawal: return takedownWithdrawalFOV;
+            default: return takedownFOV;
+        }
+    }
+
+    private void UpdateTakedownEffects(float dt)
+    {
+        if (!enableTakedownEffects)
+        {
+            if (takedownPhase != TakedownPhase.None || takedownCameraWeight > 0f) ResetTakedownEffects();
+            return;
+        }
+        if (takedownPhase == TakedownPhase.Impact)
+        {
+            takedownImpactRemaining -= dt;
+            if (takedownImpactRemaining <= 0f) takedownPhase = TakedownPhase.Holding;
+        }
+        if (takedownPhase == TakedownPhase.Recovery)
+            takedownReleaseRemaining = Mathf.Max(0f, takedownReleaseRemaining - dt);
+        TakedownPhase visualPhase = GetTakedownVisualPhase();
+        bool cinematic = IsCinematicPhase(visualPhase);
+        float speed = cinematic ? takedownCameraTransitionSpeed : takedownRecoverySpeed;
+        takedownCameraWeight = Mathf.Lerp(takedownCameraWeight, cinematic ? 1f : 0f,
+            1f - Mathf.Exp(-Mathf.Max(0.1f, speed) * dt));
+        if (!cinematic && takedownCameraWeight < 0.001f) takedownCameraWeight = 0f;
+
+        float vignetteTarget = 0f;
+        switch (visualPhase)
+        {
+            case TakedownPhase.Aligning: vignetteTarget = 0.65f; break;
+            case TakedownPhase.Stabbing: vignetteTarget = 0.75f; break;
+            case TakedownPhase.Impact: vignetteTarget = 1f; break;
+            case TakedownPhase.Holding: vignetteTarget = 0.8f; break;
+            case TakedownPhase.Withdrawal: vignetteTarget = 0.9f; break;
+        }
+        if (configuredTakedownVolume != null)
+        {
+            ApplyTakedownVignetteSettings();
+            float vignetteSpeed = vignetteTarget > configuredTakedownVolume.weight ? takedownVignetteInSpeed : takedownVignetteOutSpeed;
+            configuredTakedownVolume.weight = Mathf.Lerp(configuredTakedownVolume.weight, vignetteTarget,
+                1f - Mathf.Exp(-Mathf.Max(0.1f, vignetteSpeed) * dt));
+            if (vignetteTarget == 0f && configuredTakedownVolume.weight < 0.001f)
+                configuredTakedownVolume.weight = 0f;
+        }
+        if (takedownPhase == TakedownPhase.Recovery && takedownReleaseRemaining <= 0f &&
+            takedownCameraWeight == 0f && (configuredTakedownVolume == null || configuredTakedownVolume.weight == 0f) &&
+            takedownShakeElapsed >= takedownShakeLength)
+            takedownPhase = TakedownPhase.None;
+    }
+
+    private void StartTakedownShake(float amount, float rotation, float duration)
+    {
+        takedownShakeElapsed = 0f;
+        takedownShakeLength = Mathf.Max(0f, duration);
+        takedownShakePositionAmount = Mathf.Max(0f, amount);
+        takedownShakeRotationAmount = Mathf.Max(0f, rotation);
+    }
+
+    private void SampleTakedownShake(float dt, out Vector3 position, out Vector3 rotation)
+    {
+        position = Vector3.zero;
+        rotation = Vector3.zero;
+        if (takedownShakeLength <= 0f || takedownShakeElapsed >= takedownShakeLength) return;
+        takedownShakeElapsed = Mathf.Min(takedownShakeLength, takedownShakeElapsed + dt);
+        float t = takedownShakeElapsed / takedownShakeLength;
+        float envelope = (1f - t) * (1f - t);
+        float sample = takedownShakeElapsed * Mathf.Max(0.1f, takedownShakeFrequency);
+        Vector3 noise = new Vector3(
+            Mathf.PerlinNoise(11.3f, sample) * 2f - 1f,
+            Mathf.PerlinNoise(29.7f, sample) * 2f - 1f,
+            Mathf.PerlinNoise(53.1f, sample) * 2f - 1f);
+        position = noise * (takedownShakePositionAmount * envelope);
+        rotation = new Vector3(noise.y, -noise.x, noise.z) * (takedownShakeRotationAmount * envelope);
+    }
+
+    private Vector3 LimitTakedownCameraOffset(Vector3 offset)
+    {
+        if (!checkTakedownCameraClearance || offset.sqrMagnitude < 0.000001f || Camera == null) return offset;
+        Transform parent = camHolder.parent;
+        Vector3 localDifference = cameraBasePosition - camHolder.localPosition;
+        Vector3 origin = Camera.transform.position + (parent != null ? parent.TransformVector(localDifference) : localDifference);
+        Vector3 worldOffset = parent != null ? parent.TransformVector(offset) : offset;
+        float distance = worldOffset.magnitude;
+        if (distance < 0.0001f) return offset;
+        float radius = Mathf.Max(0.01f, takedownCameraClearanceRadius);
+        Vector3 direction = worldOffset / distance;
+        float allowed = distance;
+        foreach (RaycastHit hit in Physics.SphereCastAll(origin, radius, direction, distance, takedownCameraObstacleMask, QueryTriggerInteraction.Ignore))
+        {
+            if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
+            if (hit.distance <= 0.0001f) continue;
+            allowed = Mathf.Min(allowed, Mathf.Max(0f, hit.distance - 0.01f));
+        }
+        for (int i = 0; i <= 6; i++)
+        {
+            float fraction = (allowed / distance) * (1f - i / 6f);
+            bool blocked = false;
+            foreach (Collider hit in Physics.OverlapSphere(origin + worldOffset * fraction, radius, takedownCameraObstacleMask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit == null || hit.transform.IsChildOf(transform)) continue;
+                blocked = true;
+                break;
+            }
+            if (!blocked) return offset * fraction;
+        }
+        return Vector3.zero;
+    }
+
+    private void ResetTakedownEffects()
+    {
+        bool hadEffects = takedownPhase != TakedownPhase.None || takedownCameraWeight > 0f;
+        takedownPhase = TakedownPhase.None;
+        takedownCameraWeight = 0f;
+        takedownImpactRemaining = 0f;
+        takedownReleaseRemaining = 0f;
+        takedownShakeElapsed = 0f;
+        takedownShakeLength = 0f;
+        if (configuredTakedownVolume != null) configuredTakedownVolume.weight = 0f;
+        if (!hadEffects || !cameraInitialized) return;
+        if (camHolder != null)
+        {
+            camHolder.localPosition = cameraBasePosition;
+            camHolder.localRotation = Quaternion.Euler(pitch - currentRecoil, 0f, currentTilt);
+        }
+        if (Camera != null) Camera.fieldOfView = Mathf.Clamp((IsAiming ? AimFOV : IsSprinting ? SprintFOV : CurrentFOV) + fovKick, 1f, 179f);
+    }
+
+    private void OnDisable()
+    {
+        IsSprinting = false;
+        DropProp();
+        ResetTakedownEffects();
     }
 
     private void UpdateGrounded()
@@ -411,13 +760,98 @@ public class fpsmovement : MonoBehaviour
         moveInput = (IsGrappling || IsInventoryOpen || IsTakedownLocked) ? Vector2.zero : new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
         moveInput = Vector2.ClampMagnitude(moveInput, 1f);
         IsAiming = equippedGun != null && Input.GetMouseButton(1) && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked;
-        IsSprinting = !IsCrouching && !IsAiming && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked && Canjump && moveInput.y > 0.1f && Input.GetKey(KeyCode.LeftShift);
+        bool sprintRequested = !IsCrouching && !IsAiming && !IsGrappling && !IsInventoryOpen &&
+            !IsTakedownLocked && CurrentHealth > 0f && Time.time >= blastRecoveryUntil &&
+            (wallrun == null || !wallrun.IsWallrunning) && Canjump && moveInput.y > 0.1f &&
+            Input.GetKey(KeyCode.LeftShift);
+        UpdateSprintStamina(sprintRequested, Time.deltaTime);
         if (Input.GetKeyDown(KeyCode.Space) && Canjump && !IsCrouching && !IsTakedownLocked && !IsGrappling && !IsInventoryOpen && (wallrun == null || !wallrun.IsWallrunning))
             jumpQueued = true;
 
         Currentspeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
         if (IsSprinting && Currentspeed > 0.3f)
             SoundManager.MakeNoise(transform.position, 5f, gameObject);
+    }
+
+    private void UpdateSprintStamina(bool sprintRequested, float dt)
+    {
+        float capacity = Mathf.Max(0.01f, maxStamina);
+        currentStamina = Mathf.Clamp(currentStamina, 0f, capacity);
+        if (currentStamina <= 0f) staminaExhausted = true;
+
+        if (staminaExhausted && currentStamina >= capacity * Mathf.Clamp(staminaRecoveryFraction, 0.01f, 1f) &&
+            !Input.GetKey(KeyCode.LeftShift))
+            staminaExhausted = false;
+
+        IsSprinting = sprintRequested && !staminaExhausted && currentStamina > 0f;
+        if (IsSprinting)
+        {
+            currentStamina = Mathf.Max(0f, currentStamina - Mathf.Max(0.01f, staminaDrainRate) * dt);
+            staminaRechargeTimer = Mathf.Max(0f, staminaRechargeDelay);
+            if (currentStamina <= 0f)
+            {
+                staminaExhausted = true;
+                IsSprinting = false;
+            }
+            return;
+        }
+
+        float rechargeTime = Mathf.Max(0f, dt - staminaRechargeTimer);
+        staminaRechargeTimer = Mathf.Max(0f, staminaRechargeTimer - dt);
+        currentStamina = Mathf.Min(capacity, currentStamina + Mathf.Max(0f, staminaRechargeRate) * rechargeTime);
+        if (staminaExhausted && currentStamina >= capacity * Mathf.Clamp(staminaRecoveryFraction, 0.01f, 1f) &&
+            !Input.GetKey(KeyCode.LeftShift))
+            staminaExhausted = false;
+    }
+
+    private void InitializeStatusBars()
+    {
+        if (staminaBar != null)
+        {
+            staminaBar.minValue = 0f;
+            staminaBar.maxValue = Mathf.Max(0.01f, maxStamina);
+            staminaBar.wholeNumbers = false;
+            staminaBar.interactable = false;
+            staminaBar.SetValueWithoutNotify(currentStamina);
+        }
+        if (staminaBarFill == null && staminaBar != null && staminaBar.fillRect != null)
+            staminaBarFill = staminaBar.fillRect.GetComponent<Image>();
+        if (healthBar != null)
+        {
+            healthBar.minValue = 0f;
+            healthBar.maxValue = Mathf.Max(0.01f, MaxHealth);
+            healthBar.wholeNumbers = false;
+            healthBar.interactable = false;
+        }
+        UpdateHealthBar();
+        UpdateStatusBars(0f);
+    }
+
+    private void UpdateStatusBars(float dt)
+    {
+        float capacity = Mathf.Max(0.01f, maxStamina);
+        if (staminaBar != null)
+        {
+            staminaBar.maxValue = capacity;
+            float blend = 1f - Mathf.Exp(-Mathf.Max(0.1f, staminaBarLerpSpeed) * dt);
+            float value = Mathf.Lerp(staminaBar.value, currentStamina, blend);
+            if (Mathf.Abs(value - currentStamina) < 0.01f) value = currentStamina;
+            staminaBar.SetValueWithoutNotify(value);
+        }
+        if (staminaBarFill != null)
+        {
+            float fraction = currentStamina / capacity;
+            staminaBarFill.color = staminaExhausted || fraction < 0.2f ? staminaEmptyColor :
+                fraction < 0.4f ? staminaLowColor : staminaReadyColor;
+        }
+        UpdateHealthBar();
+    }
+
+    private void UpdateHealthBar()
+    {
+        if (healthBar == null) return;
+        healthBar.maxValue = Mathf.Max(0.01f, MaxHealth);
+        healthBar.SetValueWithoutNotify(Mathf.Clamp(CurrentHealth, 0f, Mathf.Max(0f, MaxHealth)));
     }
 
     private void Look()
@@ -486,7 +920,7 @@ public class fpsmovement : MonoBehaviour
         if (Physics.Raycast(shot, out RaycastHit hit, gun.range, ShootLayers, QueryTriggerInteraction.Ignore))
         {
             EnemyAI enemy = hit.collider.GetComponentInParent<EnemyAI>();
-            if (enemy != null && !enemy.IsDead()) enemy.takeDamage(gun.damage);
+            if (enemy != null && !enemy.IsDead()) enemy.TakeBulletDamage(gun.damage, hit.point, direction);
             if (gun.impactEffect != null)
                 Destroy(Instantiate(gun.impactEffect, hit.point, Quaternion.LookRotation(hit.normal)), 2f);
         }
@@ -499,61 +933,57 @@ public class fpsmovement : MonoBehaviour
     }
 
 
-    private void HandleTakedown()
+    private bool HandleTakedown()
     {
-        if (Camera == null)
-            return;
+        bool pressed = Input.GetKeyDown(KeyCode.E);
+        if (IsTakedownLocked) { SetTakedownPrompt(false); return true; }
+        if (!pressed && Interactive_img == null) return false;
+        string reason = GetTakedownTarget(out EnemyAI target);
+        SetTakedownPrompt(!pressed && reason == null);
+        if (!pressed) return false;
+        if (reason != null) { ReportTakedown(reason); return false; }
+        return knifeTakedown.TryBegin(target);
+    }
 
-        if (IsTakedownLocked || IsCrouching || IsInventoryOpen || (inventory != null && inventory.IsLookingAtPickup) || knifeTakedown == null || !knifeTakedown.HasKnifeEquipped)
+    private string GetTakedownTarget(out EnemyAI target)
+    {
+        target = null;
+        if (IsTakedownLocked) return "Takedown already active.";
+        if (knifeTakedown == null) return "Add KnifeTakedownController to player root.";
+        if (IsInventoryOpen) return "Close inventory.";
+        if (inventory != null && inventory.IsLookingAtPickup) return "Pickup has interaction priority.";
+        if (!knifeTakedown.HasKnifeEquipped) return "Equip knife.";
+        if (Enemy_Layer.value == 0) return "Assign Enemy_Layer.";
+        Vector3 center = bodyCapsule != null ? bodyCapsule.bounds.center : transform.position;
+        Collider[] nearby = Physics.OverlapSphere(center, Mathf.Max(0.1f, takedownRadius), Enemy_Layer, QueryTriggerInteraction.Ignore);
+        float best = float.PositiveInfinity;
+        string reason = "No eligible guard within rear takedown radius.";
+        foreach (Collider c in nearby)
         {
-            if (Interactive_img != null)
-                Interactive_img.SetActive(false);
-
-            return;
+            EnemyAI candidate = c.GetComponentInParent<EnemyAI>();
+            if (candidate == null || candidate.IsDead() || candidate.IsBeingTakenDown) continue;
+            Vector3 toPlayer = Vector3.ProjectOnPlane(transform.position - candidate.transform.position, Vector3.up);
+            Vector3 forward = Vector3.ProjectOnPlane(candidate.transform.forward, Vector3.up);
+            if (toPlayer.sqrMagnitude < 0.001f || Vector3.Angle(forward, toPlayer) < takedownBehindAngle) continue;
+            float distance = (c.ClosestPoint(center) - center).sqrMagnitude;
+            if (distance >= best) continue;
+            string invalid = knifeTakedown.CheckStart(candidate, true);
+            if (invalid != null) { reason = invalid; continue; }
+            best = distance;
+            target = candidate;
         }
+        return target != null ? null : reason;
+    }
 
-        bool canTakedown = false;
-        EnemyAI target = null;
+    public void ReportTakedown(string message)
+    {
+        if (logTakedownChecks) Debug.Log("[Takedown] " + message, this);
+    }
 
-        if (Physics.SphereCast(
-            Camera.transform.position,
-            takedownRadius,
-            Camera.transform.forward,
-            out RaycastHit hit,
-            takedownDistance,
-            Enemy_Layer,
-            QueryTriggerInteraction.Ignore))
-        {
-            EnemyAI enemy =
-                hit.collider.GetComponentInParent<EnemyAI>();
-
-            if (enemy != null && !enemy.IsDead())
-            {
-                Vector3 towardsPlayer =
-                    transform.position - enemy.transform.position;
-
-                towardsPlayer.y = 0f;
-
-                if (towardsPlayer.sqrMagnitude > 0.001f)
-                {
-                    float angle = Vector3.Angle(
-                        enemy.transform.forward,
-                        towardsPlayer.normalized
-                    );
-
-                    canTakedown = angle > 100f;
-                    target = enemy;
-                }
-            }
-        }
-
-        if (Interactive_img != null)
-            Interactive_img.SetActive(canTakedown);
-
-        if (canTakedown && Input.GetKeyDown(KeyCode.E))
-        {
-            knifeTakedown.TryBegin(target);
-        }
+    private void SetTakedownPrompt(bool visible)
+    {
+        if (Interactive_img != null && Interactive_img.activeSelf != visible)
+            Interactive_img.SetActive(visible);
     }
 
     private void UpdateAnimation()
@@ -589,8 +1019,11 @@ public class fpsmovement : MonoBehaviour
     public void SetGrappleMovementLocked(bool locked)
     {
         IsGrappling = locked;
+        if (anim != null && hasGrapplingParameter && anim.isActiveAndEnabled)
+            anim.SetBool(IsGrapplingHash, locked);
         if (locked)
         {
+            DropProp();
             jumpQueued = false;
             IsSprinting = false;
             if (IsCrouching && CanStand())
@@ -603,8 +1036,10 @@ public class fpsmovement : MonoBehaviour
     public void TakeDamage(float amount)
     {
         CurrentHealth = Mathf.Max(0f, CurrentHealth - Mathf.Max(0f, amount));
+        UpdateHealthBar();
         if (CurrentHealth <= 0f)
         {
+            if (knifeTakedown != null) knifeTakedown.CancelForPlayerDeath();
             enabled = false; Debug.Log("Player died", this);
             if (PlayerDied != null) PlayerDied.SetActive(true);
 
@@ -633,25 +1068,156 @@ public class fpsmovement : MonoBehaviour
 
     public void SetTakedownLocked(bool locked)
     {
+        if (IsTakedownLocked && !locked)
+            yaw = rb.rotation.eulerAngles.y;
         IsTakedownLocked = locked;
 
         if (locked)
         {
+            DropProp();
             moveInput = Vector2.zero;
             jumpQueued = false;
             IsSprinting = false;
             IsAiming = false;
 
-            rb.linearVelocity = new Vector3(
-                0f,
-                rb.linearVelocity.y,
-                0f
-            );
+            if (!rb.isKinematic) rb.linearVelocity = new Vector3(0f, rb.linearVelocity.y, 0f);
         }
+    }
+
+    public void AlignTakedownView(float blend)
+    {
+        pitch = Mathf.Lerp(pitch, 0f, Mathf.Clamp01(blend));
+        currentRecoil = 0f;
+    }
+
+    private bool CanCarryProp()
+    {
+        return Camera != null && CurrentHealth > 0f && Time.timeScale > 0f &&
+            !IsTakedownLocked && !IsGrappling && !IsInventoryOpen &&
+            Time.time >= blastRecoveryUntil && (wallrun == null || !wallrun.IsWallrunning);
+    }
+
+    private void ThrowObjects()
+    {
+        if (!CanCarryProp())
+        {
+            DropProp();
+            return;
+        }
+
+        if (Input.GetKeyDown(propDropKey))
+        {
+            DropProp();
+            return;
+        }
+
+        if (!Input.GetKeyDown(propThrowKey)) return;
+        if (heldProp != null) ThrowProp();
+        else PickupProp();
+    }
+
+    private bool IsOwnPropHit(Collider hit)
+    {
+        return hit == null || hit.attachedRigidbody == rb || hit.transform.IsChildOf(transform);
+    }
+
+    private void PickupProp()
+    {
+        Ray ray = new Ray(Camera.transform.position, Camera.transform.forward);
+        RaycastHit closest = default;
+        float closestDistance = float.PositiveInfinity;
+        foreach (RaycastHit hit in Physics.RaycastAll(ray, propPickupRange, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (IsOwnPropHit(hit.collider) || hit.distance >= closestDistance) continue;
+            closest = hit;
+            closestDistance = hit.distance;
+        }
+
+        if (closest.collider == null) return;
+        Rigidbody target = closest.collider.attachedRigidbody;
+        if (target == null || target == rb || target.isKinematic || target.mass > propMaxMass) return;
+        if ((ThrowableLayer.value & (1 << target.gameObject.layer)) == 0) return;
+        if (target.GetComponentInParent<EnemyAI>() != null) return;
+
+        heldProp = target;
+        propOriginalGravity = target.useGravity;
+        propBlockedTime = 0f;
+        target.useGravity = false;
+        target.linearVelocity = Vector3.zero;
+        target.angularVelocity = Vector3.zero;
+        target.WakeUp();
+    }
+
+    private bool IsPropObstructed(Vector3 center)
+    {
+        Vector3 origin = Camera.transform.position;
+        Vector3 direction = center - origin;
+        float distance = direction.magnitude;
+        if (distance <= 0.01f) return false;
+        foreach (RaycastHit hit in Physics.RaycastAll(origin, direction / distance, distance, ~0, QueryTriggerInteraction.Ignore))
+        {
+            if (IsOwnPropHit(hit.collider) || hit.collider.attachedRigidbody == heldProp) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private void CarryProp()
+    {
+        if (heldProp == null) return;
+        if (!CanCarryProp() || heldProp.isKinematic || !heldProp.gameObject.activeInHierarchy)
+        {
+            DropProp();
+            return;
+        }
+
+        Vector3 holdPosition = Camera.transform.position + Camera.transform.forward * propHoldDistance + Vector3.up * propHoldHeight;
+        Vector3 center = heldProp.worldCenterOfMass;
+        Vector3 difference = holdPosition - center;
+        if (difference.magnitude > propMaxCarryDistance)
+        {
+            DropProp();
+            return;
+        }
+
+        if (IsPropObstructed(center))
+        {
+            propBlockedTime += Time.fixedDeltaTime;
+            heldProp.linearVelocity = Vector3.MoveTowards(heldProp.linearVelocity, Vector3.zero, propFollowAcceleration * Time.fixedDeltaTime);
+            if (propBlockedTime >= propObstructionGrace) DropProp();
+            return;
+        }
+
+        propBlockedTime = 0f;
+        Vector3 targetVelocity = Vector3.ClampMagnitude(difference * propFollowSpeed, propMaxFollowVelocity);
+        heldProp.linearVelocity = Vector3.MoveTowards(heldProp.linearVelocity, targetVelocity, propFollowAcceleration * Time.fixedDeltaTime);
+        heldProp.angularVelocity = Vector3.Lerp(heldProp.angularVelocity, Vector3.zero, 1f - Mathf.Exp(-8f * Time.fixedDeltaTime));
+    }
+
+    private void ThrowProp()
+    {
+        if (heldProp == null || Camera == null) return;
+        Rigidbody target = heldProp;
+        DropProp();
+        if (target.isKinematic) return;
+        target.linearVelocity = Vector3.zero;
+        Vector3 force = Camera.transform.forward * propThrowForce + Vector3.up * propUpwardForce;
+        target.AddForce(force, ForceMode.Impulse);
+        target.AddTorque(Random.insideUnitSphere * propThrowSpin, ForceMode.Impulse);
+    }
+
+    private void DropProp()
+    {
+        if (heldProp != null) heldProp.useGravity = propOriginalGravity;
+        heldProp = null;
+        propBlockedTime = 0f;
     }
 
     private void OnDrawGizmosSelected()
     {
+        Gizmos.color = Color.cyan;
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        Gizmos.DrawWireSphere(capsule != null ? capsule.bounds.center : transform.position, takedownRadius);
         if (Camera != null)
             Gizmos.DrawRay(Camera.transform.position, Camera.transform.forward * 7f);
 
