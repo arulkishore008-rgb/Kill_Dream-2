@@ -20,6 +20,7 @@ TagManager:
   - PlayerInteractivePoint
   - Enemy
   - bullet
+  - FxTemporaire
   layers:
   - Default
   - TransparentFX
@@ -38,7 +39,7 @@ TagManager:
   - Enemies
   - Projectile
   - Hackables
-  - 
+  - Interactables
   - 
   - 
   - 

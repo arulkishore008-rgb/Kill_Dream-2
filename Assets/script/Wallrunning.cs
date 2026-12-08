@@ -8,6 +8,7 @@ public class Wallrunning : MonoBehaviour
 
     public float WallrunSpeed;
     public float Wallruntimer;
+    public float wallStickForce;
     public float Wallrunforce;
     public float WallrunTime;
     public float MaxWallruntime;
@@ -131,22 +132,44 @@ public class Wallrunning : MonoBehaviour
     private void WallRunning()
     {
         rb.useGravity = false;
-        rb.linearVelocity = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
-        Vector3 WallNormal = wallright ? Isrightwallhit.normal : Isleftwallhit.normal;
-        Vector3 WallForward = Vector3.Cross(WallNormal, transform.up);
 
-        if ((transform.forward - WallForward).magnitude > (transform.forward - -WallForward).magnitude)
+        Vector3 WallNormal = wallright
+            ? Isrightwallhit.normal
+            : Isleftwallhit.normal;
+
+        Vector3 WallForward =
+            Vector3.Cross(WallNormal, Vector3.up).normalized;
+
+        if (Vector3.Dot(WallForward, transform.forward) < 0f)
         {
             WallForward = -WallForward;
         }
 
-        rb.AddForce(WallForward * Wallrunforce, ForceMode.Force);
+        Vector3 targetVelocity = WallForward * WallrunSpeed;
 
-        if (!(wallleft && horizontalinput > 0) && !(wallright && horizontalinput < 0))
+        Vector3 currentVelocity = new Vector3(
+            rb.linearVelocity.x,
+            0f,
+            rb.linearVelocity.z);
+
+        rb.linearVelocity = Vector3.MoveTowards(
+            currentVelocity,
+            targetVelocity,
+            Wallrunforce * Time.fixedDeltaTime);
+
+        if (!(wallleft && horizontalinput > 0) &&
+            !(wallright && horizontalinput < 0))
         {
-            rb.AddForce(-WallNormal * 10f, ForceMode.Force);
+            rb.AddForce(
+                -WallNormal * wallStickForce,
+                ForceMode.Acceleration);
         }
 
+        Debug.DrawRay(transform.position,
+            WallNormal * 2f, Color.red);
+
+        Debug.DrawRay(transform.position,
+            WallForward * 2f, Color.green);
     }
     private bool Aboveground()
     {

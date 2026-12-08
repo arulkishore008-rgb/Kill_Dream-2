@@ -128,7 +128,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::OilPuddle
   startRadius: 0.2
-  maxRadius: 6
+  maxRadius: 8
   spreadSpeed: 0.5
   thickness: 0.01
   fireEffectPrefab: {fileID: 1956197547661106, guid: f293a2dcc753a4a489fefe7f8f312d69,
@@ -153,5 +153,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::ScentEmitter
   scentType: 0
   detectionRadius: 6
-  intensity: 0.6
+  intensity: 1
   isActive: 1
