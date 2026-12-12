@@ -15,6 +15,7 @@ public class ArcProjectile : MonoBehaviour
     private bool flying;
     private bool releaseToPhysics;
     private TaserThrow taser;
+    private ChemicalBottle chemical;
     private bool plannedImpact;
     private static readonly RaycastHit[] hitBuffer = new RaycastHit[64];
     private static readonly Collider[] overlapBuffer = new Collider[64];
@@ -123,6 +124,7 @@ public class ArcProjectile : MonoBehaviour
     {
         body = GetComponent<Rigidbody>();
         taser = GetComponent<TaserThrow>();
+        chemical = GetComponent<ChemicalBottle>();
         path = new List<Vector3>(points);
         owner = player;
         obstacleMask = mask;
@@ -181,12 +183,17 @@ public class ArcProjectile : MonoBehaviour
     {
         flying = false;
         body.detectCollisions = true;
+        if (chemical != null && impact)
+        {
+            chemical.BreakAt(body.position);
+            return;
+        }
         if (taser != null && impact)
         {
             taser.TriggerAreaShock();
             return;
         }
-        if (releaseToPhysics || taser != null)
+        if (releaseToPhysics || taser != null || chemical != null)
         {
             body.isKinematic = false;
             body.useGravity = true;

@@ -4,6 +4,7 @@ using UnityEngine.AI;
 [DisallowMultipleComponent]
 public class ArmedEnemy : EnemyAI
 {
+    protected override bool UsesMeleeCoordination => false;
     [Header("Weapon")]
     [SerializeField] private Transform firePoint;
     [SerializeField] private LayerMask bulletHitMask = ~0;
@@ -163,6 +164,13 @@ public class ArmedEnemy : EnemyAI
 
     protected override void OnTakedownLockChanged(bool locked)
     {
+        if (locked)
+        {
+            remainingShots = 0;
+            firingIndicatorUntil = 0f;
+            movingToCombatPoint = false;
+            ResetAimTracking(true);
+        }
         if (weaponPresentation == null) return;
         if (locked)
         {
@@ -179,6 +187,15 @@ public class ArmedEnemy : EnemyAI
         if (weaponPresentation != null) weaponPresentation.enabled = false;
         if (animator != null && animator.isActiveAndEnabled && upperBodyLayerIndex >= 0)
             animator.SetLayerWeight(upperBodyLayerIndex, 0f);
+    }
+
+    protected override void OnDisable()
+    {
+        remainingShots = 0;
+        firingIndicatorUntil = 0f;
+        movingToCombatPoint = false;
+        ResetAimTracking(true);
+        base.OnDisable();
     }
 
     public override void Update()
@@ -426,6 +443,15 @@ public class ArmedEnemy : EnemyAI
                 float score = distanceImprovement * 1.65f + travel * 0.16f - pathLength * 0.16f;
                 score += Vector3.Dot(direction, side) * 0.35f;
                 score += Random.Range(-0.12f, 0.12f);
+                CombatCoordinator coordinator = CombatCoordinator.Instance;
+                if (coordinator != null)
+                {
+                    score -= coordinator.CrowdingPenalty(this, NavMeshAgent, proposed) * 3f;
+                    if (Mathf.Abs(proposed.y - transform.position.y) > coordinator.floorTolerance)
+                        continue;
+                    Vector3 muzzle = firePoint != null ? firePoint.position : transform.position + Vector3.up * eyeHeight + transform.forward * 0.35f;
+                    if (ClearFiringLaneFrom(muzzle + proposed - transform.position)) score += 2f;
+                }
 
                 if (NavMesh.FindClosestEdge(proposed, out NavMeshHit edge, NavMeshAgent.areaMask))
                     score += Mathf.Min(edge.distance, 1.5f) * 0.3f;
@@ -473,6 +499,8 @@ public class ArmedEnemy : EnemyAI
 
     private void LoseAimTracking()
     {
+        ReleaseAttackToken();
+        firingIndicatorUntil = 0f;
         if (trackingAim)
             lostSightAt = Time.time;
         trackingAim = false;
@@ -563,19 +591,79 @@ public class ArmedEnemy : EnemyAI
 
     private void UpdateBurstFire()
     {
-        if (!trackingAim || !HasVisualContact || IsDead() ||
-            Time.time < nextShotTime || Time.time < nextBurstTime)
+        if (!trackingAim || !HasVisualContact || IsDead())
+        {
+            ReleaseAttackToken();
+            remainingShots = 0;
+            return;
+        }
+
+        if (remainingShots > 0 && !HasAttackToken)
+        {
+            remainingShots = 0;
+            ScheduleBurstCooldown();
+            return;
+        }
+
+        if (Time.time < nextShotTime || Time.time < nextBurstTime)
             return;
 
-        if (remainingShots <= 0)
-            remainingShots = Mathf.Max(1, shotsPerBurst);
+        if (CombatCoordinator.Instance != null && !ClearFiringLane())
+        {
+            ReleaseAttackToken();
+            if (remainingShots > 0) ScheduleBurstCooldown();
+            remainingShots = 0;
+            if (!movingToCombatPoint) nextDecisionTime = Time.time;
+            return;
+        }
 
+        if (remainingShots <= 0)
+        {
+            if (!RequestAttackToken()) return;
+            int burstSize = Mathf.Max(1, shotsPerBurst);
+            float lease = (burstSize - 1) * Mathf.Max(0.05f, shotInterval) + 1f;
+            if (!BeginTokenExecution(lease)) return;
+            remainingShots = burstSize;
+        }
+
+        if (!HasAttackToken) return;
         ShootBullet();
         remainingShots--;
-        nextShotTime = Time.time + shotInterval;
+        nextShotTime = Time.time + Mathf.Max(0.05f, shotInterval);
 
         if (remainingShots <= 0)
-            nextBurstTime = Time.time + Mathf.Max(0.05f, BurstCooldown) + Random.Range(0f, Mathf.Max(0f, burstCooldownJitter));
+        {
+            ReleaseAttackToken();
+            ScheduleBurstCooldown();
+        }
+    }
+
+    private void ScheduleBurstCooldown()
+    {
+        nextBurstTime = Time.time + Mathf.Max(0.05f, BurstCooldown) + Random.Range(0f, Mathf.Max(0f, burstCooldownJitter));
+    }
+
+    private bool ClearFiringLane()
+    {
+        Vector3 origin = firePoint != null ? firePoint.position : transform.position + Vector3.up * eyeHeight + transform.forward * 0.35f;
+        return ClearFiringLaneFrom(origin);
+    }
+
+    private bool ClearFiringLaneFrom(Vector3 origin)
+    {
+        Vector3 direction = PlayerBodyAimPosition - origin;
+        float distance = direction.magnitude;
+        if (distance < 0.01f || distance > bulletRange) return false;
+        RaycastHit[] hits = Physics.RaycastAll(origin, direction / distance, distance, bulletHitMask, QueryTriggerInteraction.Ignore);
+        Collider nearest = null;
+        float nearestDistance = float.PositiveInfinity;
+        foreach (RaycastHit hit in hits)
+        {
+            if (hit.collider == null || hit.collider.transform.IsChildOf(transform) || hit.distance >= nearestDistance) continue;
+            nearest = hit.collider;
+            nearestDistance = hit.distance;
+        }
+        return nearest == null || (player != null && nearest.transform.IsChildOf(player));
     }
 
     private void ShootBullet()

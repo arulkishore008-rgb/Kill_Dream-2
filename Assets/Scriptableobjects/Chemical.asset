@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d6ef202949982f5499b5b5668815246d, type: 3}
+  m_Name: Chemical
+  m_EditorClassIdentifier: Assembly-CSharp::Items
+  Weapon_names: Chemical
+  Prefab: {fileID: 3778806837341327062, guid: d11deb6f3813fed4b8b1a79459eee297, type: 3}
+  maxStacksize: 1
+  icon: {fileID: 21300002, guid: 215687feeab0b7445b4a1cd86c82c2e1, type: 3}
+  handPrefab: {fileID: 6121275263959011783, guid: 0213ff428694e9949b472ff61de59fa9,
+    type: 3}

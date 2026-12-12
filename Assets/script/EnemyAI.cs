@@ -63,6 +63,24 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private bool wasInsideSmoke;
     private Vector3 smokeSearchCenter;
 
+    [Header("Chemical Smoke")]
+    [Min(0f)] public float chemicalDamagePerSecond = 10f;
+    [Min(0f)] public float chemicalGracePeriod = 1f;
+    [Min(0.1f)] public float chemicalDamageInterval = 0.5f;
+    public bool logSuffocation = true;
+    public bool IsSuffocating { get; private set; }
+    public float MaximumHealth { get; private set; }
+    private float nextChemicalDamage;
+    private bool wasChemicalExposure;
+    private static readonly int SearchingHash = Animator.StringToHash("IsSearching");
+    private static readonly int SuffocatingHash = Animator.StringToHash("IsSuffocating");
+    private static readonly int ChemicalMoveSpeedHash = Animator.StringToHash("ChemicalMoveSpeed");
+    private bool usesSearchingAnimation;
+    private bool usesSuffocationAnimation;
+    private bool usesChemicalMoveSpeed;
+    private static readonly int SearchingStateHash = Animator.StringToHash("Base Layer.Searching");
+    private static readonly int SuffocationStateHash = Animator.StringToHash("Base Layer.Suffocating");
+
     [Header("Smell Investigation")]
     [Min(0.5f)] public float petrolInspectionDistance = 1.5f;
     [Min(0.5f)] public float smokeInspectionDistance = 3.5f;
@@ -132,6 +150,11 @@ public class EnemyAI : MonoBehaviour, Ishockable
     {
         if (IsDead() || IsBeingTakenDown || !isActiveAndEnabled) return false;
         IsBeingTakenDown = true;
+        ClearChemicalExposure();
+        ClearCombatIdle();
+        ClearPendingLegacyAttack();
+        ReleaseAttackToken();
+        ClearWaitingMovement();
         attackInProgress = false;
         ReleaseAttackFacing();
         if (AlertImg != null) AlertImg.SetActive(false);
@@ -214,6 +237,12 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private float approachBudget;
     private bool observedSwing;
     private bool usesMoveSpeed;
+    private bool usesCombatIdle;
+    private bool usesTraditionalMelee;
+    private bool observedLegacySwing;
+    private static readonly int CombatIdleHash = Animator.StringToHash("IsCombatIdle");
+    private static readonly int CombatIdleStateHash = Animator.StringToHash("Base Layer.CombatIdle");
+    private static readonly int LegacyMeleeStateHash = Animator.StringToHash("Base Layer.attack");
     private static readonly int MeleeStateHash = Animator.StringToHash("Base Layer.MeleeAttack");
     private static readonly int AttackBlendHash = Animator.StringToHash("AttackBlend");
     private static readonly int MoveSpeedHash = Animator.StringToHash("MoveSpeed");
@@ -256,6 +285,106 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     // Stay engaged through search/return after a fight. Re-arm stealth on patrol.
     public bool IsInCombat { get; private set; }
+    protected virtual bool UsesMeleeCoordination => true;
+    public bool CanCoordinateCombat => isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
+        player != null && targetVisible && AgentReady() &&
+        (CurrentState == Enemystate.Following || CurrentState == Enemystate.Attack) && !IsInsideSmoke;
+    public bool HasAttackToken => CombatCoordinator.Instance == null || CombatCoordinator.Instance.HasToken(this);
+    private bool coordinatorPriorityChanged;
+    private int originalAvoidancePriority;
+    private float nextWaitingRefresh;
+    private bool waitingForToken;
+    private bool waitingPreviousRotation;
+    private NavMeshPath waitingFallbackPath;
+
+    internal void SetCoordinatorPriority(bool active, int priority)
+    {
+        if (NavMeshAgent == null) return;
+        if (active && !coordinatorPriorityChanged)
+        {
+            originalAvoidancePriority = NavMeshAgent.avoidancePriority;
+            coordinatorPriorityChanged = true;
+            NavMeshAgent.avoidancePriority = Mathf.Min(originalAvoidancePriority, priority);
+        }
+        else if (!active && coordinatorPriorityChanged)
+        {
+            NavMeshAgent.avoidancePriority = originalAvoidancePriority;
+            coordinatorPriorityChanged = false;
+        }
+    }
+
+    protected bool RequestAttackToken()
+    {
+        return CombatCoordinator.Instance == null || CombatCoordinator.Instance.RequestToken(this);
+    }
+
+    protected bool BeginTokenExecution(float duration)
+    {
+        return CombatCoordinator.Instance == null || CombatCoordinator.Instance.BeginExecution(this, duration);
+    }
+
+    protected void ReleaseAttackToken()
+    {
+        if (CombatCoordinator.Instance != null) CombatCoordinator.Instance.Cancel(this);
+    }
+
+    private void MoveToWaitingPosition(CombatCoordinator coordinator)
+    {
+        if (!AgentReady()) return;
+        if (!waitingForToken)
+        {
+            waitingForToken = true;
+            waitingPreviousRotation = NavMeshAgent.updateRotation;
+            NavMeshAgent.updateRotation = false;
+            nextWaitingRefresh = 0f;
+            hasDestination = false;
+            NavMeshAgent.ResetPath();
+        }
+        NavMeshAgent.speed = coordinator.waitingMoveSpeed;
+        if (Time.time >= nextWaitingRefresh)
+        {
+            NavMeshAgent.stoppingDistance = 0.12f;
+            nextWaitingRefresh = Time.time + Mathf.Max(0.1f, coordinator.positionRefreshInterval);
+            if (coordinator.TryWaitingPosition(this, NavMeshAgent, out Vector3 point))
+            {
+                NavMeshAgent.isStopped = false;
+                if (!NavMeshAgent.SetDestination(point)) StopAgent();
+            }
+            else if (TryWaitingPursuit(coordinator))
+            {
+                NavMeshAgent.isStopped = false;
+            }
+            else
+            {
+                NavMeshAgent.ResetPath();
+                StopAgent();
+            }
+        }
+        FacePosition(player.position);
+    }
+
+    private bool TryWaitingPursuit(CombatCoordinator coordinator)
+    {
+        float desired = coordinator.WaitingDistance(this);
+        Vector3 offset = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up);
+        if (offset.magnitude <= desired + 0.7f) return false;
+        if (!NavMesh.SamplePosition(player.position, out NavMeshHit sample, 1.5f, NavMeshAgent.areaMask)) return false;
+        if (Mathf.Abs(sample.position.y - transform.position.y) > coordinator.floorTolerance) return false;
+        if (waitingFallbackPath == null) waitingFallbackPath = new NavMeshPath();
+        if (!NavMeshAgent.CalculatePath(sample.position, waitingFallbackPath) ||
+            waitingFallbackPath.status != NavMeshPathStatus.PathComplete) return false;
+        NavMeshAgent.stoppingDistance = desired;
+        return NavMeshAgent.SetDestination(sample.position);
+    }
+
+    private void ClearWaitingMovement()
+    {
+        if (!waitingForToken) return;
+        waitingForToken = false;
+        if (NavMeshAgent != null) NavMeshAgent.updateRotation = waitingPreviousRotation;
+        hasDestination = false;
+        nextDestinationRefresh = 0f;
+    }
     [Tooltip("Optional full Animator state path used while held for a takedown.")]
     public string takedownIdleState;
     public Animator BodyAnimator => animator;
@@ -329,6 +458,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual void Awake()
     {
+        MaximumHealth = Mathf.Max(0.01f, health);
         NavMeshAgent = GetComponent<NavMeshAgent>();
         animator = animationAnimator != null ? animationAnimator : GetComponent<Animator>();
         if (animator == null)
@@ -340,6 +470,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     public virtual void Start()
     {
+        if (CombatCoordinator.Instance == null)
+            Debug.LogWarning($"{name}: No active CombatCoordinator; using independent attacks.", this);
         CacheAnimatorParameters();
         if (player == null)
         {
@@ -371,10 +503,17 @@ public class EnemyAI : MonoBehaviour, Ishockable
     protected virtual void OnEnable()
     {
         SoundManager.OnNoiseMade += HearNoise;
+        CombatCoordinator.Register(this);
     }
 
     protected virtual void OnDisable()
     {
+        CombatCoordinator.Unregister(this);
+        ClearChemicalExposure();
+        ClearCombatIdle();
+        ClearPendingLegacyAttack();
+        attackInProgress = false;
+        ClearWaitingMovement();
         ReleaseAttackFacing();
         SoundManager.OnNoiseMade -= HearNoise;
         if (takedownSequence != null)
@@ -424,6 +563,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
             if (logStateChanges) Debug.Log($"{name}: Smoke blindness cleared.", this);
         }
         wasInsideSmoke = inSmoke;
+        UpdateChemicalExposure();
+        if (IsDead()) return;
         if (inSmoke && CurrentState != Enemystate.HitReact && CurrentState != Enemystate.Searching)
             ChangeState(Enemystate.Searching);
         if (inSmoke && CurrentState == Enemystate.Searching && AgentReady())
@@ -438,7 +579,10 @@ public class EnemyAI : MonoBehaviour, Ishockable
             targetAlerted = true;
         }
 
-        StateMachine();
+        if (IsSuffocating && CurrentState == Enemystate.Searching)
+            HoldChemicalPosition();
+        else
+            StateMachine();
         UpdateAnimatorState();
 
         if (AlertImg != null)
@@ -545,6 +689,17 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual void UpdateChase()
     {
+        CombatCoordinator coordinator = CombatCoordinator.Instance;
+        if (UsesMeleeCoordination && coordinator != null)
+        {
+            if (!CanCoordinateCombat)
+                ReleaseAttackToken();
+            else if (Time.time >= nextAttackTime &&
+                InMeleeRange(coordinator.WaitingDistance(this) + coordinator.meleeRequestExtraRange))
+                RequestAttackToken();
+            else if (!HasAttackToken)
+                ReleaseAttackToken();
+        }
         if (ShouldEnterAttack())
         {
             ChangeState(Enemystate.Attack);
@@ -559,7 +714,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual bool ShouldEnterAttack()
     {
-        return targetVisible && InMeleeRange(AttackRadius);
+        return targetVisible && HasAttackToken && InMeleeRange(AttackRadius);
     }
 
     private bool InMeleeRange(float radius)
@@ -598,11 +753,44 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected float TimeSinceLastSight => Time.time - lastVisibleTime;
 
+    private bool ShouldHoldMeleeRecovery()
+    {
+        return usesCombatIdle && UsesMeleeCoordination &&
+            CurrentState == Enemystate.Following && !attackInProgress &&
+            targetVisible && player != null && AgentReady() &&
+            Time.time < nextAttackTime &&
+            InMeleeRange(AttackRadius + Mathf.Max(0f, attackExitBuffer));
+    }
+
+    private void HoldMeleeRecoveryPosition()
+    {
+        ClearWaitingMovement();
+        StopAgent();
+        if (NavMeshAgent.hasPath || NavMeshAgent.pathPending)
+            NavMeshAgent.ResetPath();
+        hasDestination = false;
+        nextDestinationRefresh = 0f;
+        FacePosition(player.position);
+    }
+
     public virtual void Following()
     {
         if (!AgentReady())
             return;
 
+        if (ShouldHoldMeleeRecovery())
+        {
+            HoldMeleeRecoveryPosition();
+            return;
+        }
+
+        CombatCoordinator coordinator = CombatCoordinator.Instance;
+        if (coordinator != null && targetVisible && player != null && !HasAttackToken)
+        {
+            MoveToWaitingPosition(coordinator);
+            return;
+        }
+        ClearWaitingMovement();
         float range = Mathf.Max(0.1f, AttackRadius);
         NavMeshAgent.stoppingDistance = range * 0.6f;
         if (!targetVisible || player == null)
@@ -663,6 +851,74 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
         if (AgentReady() && (!NavMeshAgent.hasPath && !NavMeshAgent.pathPending))
             RequestDestination(investigatingScent ? scentInvestigationPosition : lastKnownPosition, true);
+    }
+
+    private bool ToxicAt(Vector3 root)
+    {
+        return SmokeGrenade.ContainsToxicPoint(root + (SmokeEyePosition - transform.position)) ||
+            SmokeGrenade.ContainsToxicPoint(root + Vector3.up * (eyeHeight * 0.5f));
+    }
+
+    private void UpdateChemicalExposure()
+    {
+        bool toxic = ToxicAt(transform.position);
+        IsSuffocating = toxic;
+        if (toxic && !wasChemicalExposure)
+        {
+            nextChemicalDamage = Time.time + Mathf.Max(0f, chemicalGracePeriod);
+            ReleaseAttackToken();
+            if (logSuffocation) Debug.Log($"[Chemical] {name}: Suffocation started.", this);
+        }
+        else if (!toxic && wasChemicalExposure)
+        {
+            searchElapsed = 0f;
+            searchPointsVisited = 0;
+            smokeSearchCenter = transform.position;
+            searchingForPoint = false;
+            searchPauseRemaining = investigateTime;
+            if (AgentReady())
+            {
+                NavMeshAgent.ResetPath();
+                NavMeshAgent.speed = IsInsideSmoke ? smokeSearchSpeed : patrolSpeed;
+                StopAgent();
+            }
+            if (logSuffocation) Debug.Log($"[Chemical] {name}: Suffocation ended.", this);
+        }
+        wasChemicalExposure = toxic;
+        if (!toxic || Time.time < nextChemicalDamage) return;
+        float interval = Mathf.Max(0.1f, chemicalDamageInterval);
+        nextChemicalDamage = Time.time + interval;
+        float damage = Mathf.Max(0f, chemicalDamagePerSecond) * interval;
+        if (damage <= 0f) return;
+        health = Mathf.Max(0f, health - damage);
+        if (logSuffocation) Debug.Log($"[Chemical] {name}: Suffocation tick, {health:0.0}/{MaximumHealth:0.0} HP.", this);
+        if (health <= 0f) Die(false, DeathContext.Natural(transform.position));
+    }
+
+    private void ClearChemicalExposure()
+    {
+        IsSuffocating = false;
+        wasChemicalExposure = false;
+        if (usesSuffocationAnimation) SetAnimatorBool(SuffocatingHash, false);
+        if (usesSearchingAnimation) SetAnimatorBool(SearchingHash, false);
+        if (usesChemicalMoveSpeed) SetAnimatorFloat(ChemicalMoveSpeedHash, 0f, 0f);
+    }
+
+    public void OnCoughAnimationEvent()
+    {
+        if (IsSuffocating && !IsDead() && !IsBeingTakenDown && logSuffocation)
+            Debug.Log($"[Chemical] {name}: Cough animation event.", this);
+    }
+
+    private void HoldChemicalPosition()
+    {
+        searchingForPoint = false;
+        hasDestination = false;
+        if (!AgentReady()) return;
+        if (NavMeshAgent.hasPath || NavMeshAgent.pathPending)
+            NavMeshAgent.ResetPath();
+        StopAgent();
+        NavMeshAgent.velocity = Vector3.zero;
     }
 
     private void UpdateSearch()
@@ -766,6 +1022,13 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual void UpdateAttack()
     {
+        if (CombatCoordinator.Instance != null && !HasAttackToken)
+        {
+            attackInProgress = false;
+            nextAttackTime = Mathf.Max(nextAttackTime, Time.time + attackCooldown);
+            ChangeState(Enemystate.Following);
+            return;
+        }
         StopAgent();
         TakeAttackFacing();
 
@@ -803,7 +1066,9 @@ public class EnemyAI : MonoBehaviour, Ishockable
             if (!useAnimationEvents && !attackHitApplied && attackElapsed >= fallbackHitTime)
                 AttackPlayer();
 
-            if (attackElapsed >= maximumAttackDuration)
+            if (usesTraditionalMelee)
+                UpdateTraditionalSwing();
+            else if (attackElapsed >= maximumAttackDuration)
                 FinishSwing();
 
             return;
@@ -826,10 +1091,15 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     private void BeginAttack()
     {
-        if (attackInProgress)
+        if (usesTraditionalMelee && LegacyAttackStateActive())
+            return;
+
+        if (attackInProgress || !HasAttackToken ||
+            !BeginTokenExecution(Mathf.Max(0.5f, maximumAttackDuration) + 1f))
             return;
 
         attackInProgress = true;
+        ClearCombatIdle();
         attackHitApplied = false;
         IsAttacked = false;
         attackElapsed = 0f;
@@ -851,7 +1121,56 @@ public class EnemyAI : MonoBehaviour, Ishockable
         }
 
         SetAnimatorInt(AttackIndexHash, attackIndex);
+        if (usesTraditionalMelee)
+        {
+            observedLegacySwing = false;
+            animator.ResetTrigger(IsAttackingHash);
+            SetAnimatorBool(IsIdleHash, false);
+            SetAnimatorBool(IsWalkingHash, false);
+            SetAnimatorBool(IsChasingHash, false);
+            SetAnimatorBool(IsProcessingHash, false);
+        }
+
         SetAnimatorTrigger(IsAttackingHash);
+        if (logStateChanges)
+            Debug.Log($"{name}: Legacy melee attack started (Isattacking trigger).", this);
+    }
+
+    private bool LegacyAttackStateActive()
+    {
+        if (animator == null || !animator.isActiveAndEnabled)
+            return false;
+
+        if (animator.GetCurrentAnimatorStateInfo(0).fullPathHash == LegacyMeleeStateHash)
+            return true;
+
+        return animator.IsInTransition(0) &&
+            animator.GetNextAnimatorStateInfo(0).fullPathHash == LegacyMeleeStateHash;
+    }
+
+    private void UpdateTraditionalSwing()
+    {
+        if (LegacyAttackStateActive())
+            observedLegacySwing = true;
+        else if (observedLegacySwing)
+        {
+            FinishSwing();
+            return;
+        }
+
+        if (attackElapsed >= Mathf.Max(0.5f, maximumAttackDuration))
+        {
+            if (logStateChanges)
+                Debug.LogWarning($"{name}: Legacy attack timed out. Check attack transitions and Maximum Attack Duration.", this);
+            ClearPendingLegacyAttack();
+            FinishSwing();
+        }
+    }
+
+    private void ClearPendingLegacyAttack()
+    {
+        if (usesTraditionalMelee && animator != null && animator.isActiveAndEnabled)
+            animator.ResetTrigger(IsAttackingHash);
     }
 
     private float ActiveContactTime()
@@ -894,7 +1213,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     private void ResolveMeleeContact()
     {
-        if (IsBeingTakenDown || CurrentState != Enemystate.Attack || !attackInProgress || attackHitApplied)
+        if (IsBeingTakenDown || CurrentState != Enemystate.Attack || !attackInProgress || attackHitApplied || !HasAttackToken)
             return;
 
         if (!usesMeleeTree) attackHitApplied = true;
@@ -960,7 +1279,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     public void OnAttackAnimationFinished()
     {
-        if (!usesMeleeTree)
+        if (!usesMeleeTree && !usesTraditionalMelee)
             FinishSwing();
     }
 
@@ -971,6 +1290,11 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
         attackInProgress = false;
         nextAttackTime = Time.time + attackCooldown;
+        if (CombatCoordinator.Instance != null)
+        {
+            ReleaseAttackToken();
+            ChangeState(Enemystate.Following);
+        }
     }
 
     private void UpdateHitReaction()
@@ -1304,7 +1628,12 @@ public class EnemyAI : MonoBehaviour, Ishockable
     {
         if (IsDead()) return;
         health = 0f;
+        ClearChemicalExposure();
+        CombatCoordinator.Unregister(this);
+        ClearWaitingMovement();
         CurrentState = Enemystate.Dead;
+        ClearCombatIdle();
+        ClearPendingLegacyAttack();
         attackInProgress = false;
         StopAllCoroutines();
         vignetteCoroutine = null;
@@ -1489,10 +1818,15 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
         if (CurrentState == Enemystate.Attack)
         {
+            ClearPendingLegacyAttack();
             ReleaseAttackFacing();
             attackInProgress = false;
         }
 
+        if (nextState != Enemystate.Attack &&
+            (nextState != Enemystate.Following || CurrentState == Enemystate.Attack))
+            ReleaseAttackToken();
+        ClearWaitingMovement();
         hasChaseSample = false;
         Enemystate previousState = CurrentState;
         CurrentState = nextState;
@@ -1527,7 +1861,10 @@ public class EnemyAI : MonoBehaviour, Ishockable
                 {
                     NavMeshAgent.speed = chaseSpeed;
                     NavMeshAgent.stoppingDistance = Mathf.Max(0.05f, AttackRadius * 0.75f);
-                    NavMeshAgent.isStopped = false;
+                    if (ShouldHoldMeleeRecovery())
+                        HoldMeleeRecoveryPosition();
+                    else
+                        NavMeshAgent.isStopped = false;
                 }
                 break;
 
@@ -1598,6 +1935,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
             if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 2f, NavMeshAgent.areaMask))
                 continue;
 
+            if (ToxicAt(hit.position)) continue;
+
             if (investigatingScent && investigatedScent != null && investigatedScent.scentType == ScentEmitter.ScentType.Smoke)
             {
                 Vector3 fromSource = Vector3.ProjectOnPlane(hit.position - scentSourcePosition, Vector3.up);
@@ -1605,13 +1944,27 @@ public class EnemyAI : MonoBehaviour, Ishockable
                     continue;
             }
 
-            if (NavMeshAgent.CalculatePath(hit.position, path) && path.status == NavMeshPathStatus.PathComplete)
+            if (NavMeshAgent.CalculatePath(hit.position, path) && path.status == NavMeshPathStatus.PathComplete && !SearchPathCrossesToxic(path))
             {
                 result = hit.position;
                 return true;
             }
         }
 
+        return false;
+    }
+
+    private bool SearchPathCrossesToxic(NavMeshPath path)
+    {
+        Vector3 previous = transform.position;
+        Vector3 eyeOffset = SmokeEyePosition - transform.position;
+        Vector3 torsoOffset = Vector3.up * (eyeHeight * 0.5f);
+        foreach (Vector3 corner in path.corners)
+        {
+            if (SmokeGrenade.ToxicIntersectsSegment(previous + eyeOffset, corner + eyeOffset) ||
+                SmokeGrenade.ToxicIntersectsSegment(previous + torsoOffset, corner + torsoOffset)) return true;
+            previous = corner;
+        }
         return false;
     }
 
@@ -1714,19 +2067,37 @@ public class EnemyAI : MonoBehaviour, Ishockable
         animatorParameters.Clear();
         usesMeleeTree = false;
         usesMoveSpeed = false;
+        usesCombatIdle = false;
+        usesTraditionalMelee = false;
+        usesSearchingAnimation = false;
+        usesSuffocationAnimation = false;
+        usesChemicalMoveSpeed = false;
         if (animator == null || animator.runtimeAnimatorController == null)
             return;
 
+        bool hasLegacyAttackTrigger = false;
         foreach (AnimatorControllerParameter parameter in animator.parameters)
         {
             animatorParameters.Add(parameter.nameHash);
+            if (parameter.nameHash == SearchingHash && parameter.type == AnimatorControllerParameterType.Bool)
+                usesSearchingAnimation = animator.HasState(0, SearchingStateHash);
+            if (parameter.nameHash == SuffocatingHash && parameter.type == AnimatorControllerParameterType.Bool)
+                usesSuffocationAnimation = animator.HasState(0, SuffocationStateHash);
+            if (parameter.nameHash == ChemicalMoveSpeedHash && parameter.type == AnimatorControllerParameterType.Float)
+                usesChemicalMoveSpeed = true;
+            if (parameter.nameHash == IsAttackingHash && parameter.type == AnimatorControllerParameterType.Trigger)
+                hasLegacyAttackTrigger = true;
+            if (parameter.nameHash == CombatIdleHash && parameter.type == AnimatorControllerParameterType.Bool)
+                usesCombatIdle = animator.HasState(0, CombatIdleStateHash);
             if (parameter.nameHash == MoveSpeedHash && parameter.type == AnimatorControllerParameterType.Float)
                 usesMoveSpeed = true;
             if (parameter.nameHash == AttackBlendHash && parameter.type == AnimatorControllerParameterType.Float)
                 usesMeleeTree = animator.HasState(0, MeleeStateHash);
         }
+        usesTraditionalMelee = UsesMeleeCoordination && !usesMeleeTree && usesCombatIdle &&
+            hasLegacyAttackTrigger && animator.HasState(0, LegacyMeleeStateHash);
         // Contact timing must advance even when the player looks away during a swing.
-        if (usesMeleeTree)
+        if (usesMeleeTree || usesTraditionalMelee)
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
     }
 
@@ -1761,20 +2132,48 @@ public class EnemyAI : MonoBehaviour, Ishockable
             patrolpoints != null && patrolpoints.Length > 0 && AgentReady() && !NavMeshAgent.isStopped &&
             NavMeshAgent.velocity.sqrMagnitude > 0.0025f;
         bool walking = patrolMoving || current == Enemystate.Investigating || current == Enemystate.Searching || current == Enemystate.Returning;
-        bool chasing = current == Enemystate.Following;
+        bool waitingIdle = current == Enemystate.Following && waitingForToken &&
+            (!AgentReady() || NavMeshAgent.isStopped || NavMeshAgent.velocity.sqrMagnitude < 0.04f);
+        bool chasing = current == Enemystate.Following && !waitingForToken;
+        walking |= current == Enemystate.Following && waitingForToken && !waitingIdle;
         bool processing = current == Enemystate.Processing;
-        bool idle = (current == Enemystate.Patrolling && !patrolMoving) || (current == Enemystate.Attack && !attackInProgress) || current == Enemystate.HitReact || (current == Enemystate.Searching && !searchingForPoint);
+        bool idle = waitingIdle || (current == Enemystate.Patrolling && !patrolMoving) || (current == Enemystate.Attack && !attackInProgress) || current == Enemystate.HitReact || (current == Enemystate.Searching && !searchingForPoint);
 
+        bool stationary = AgentReady() &&
+            (NavMeshAgent.isStopped || NavMeshAgent.velocity.sqrMagnitude < 0.04f);
+        bool nearCombat = usesCombatIdle && UsesMeleeCoordination && current == Enemystate.Following &&
+            InMeleeRange(AttackRadius + Mathf.Max(0f, attackExitBuffer));
+        bool recovering = ShouldHoldMeleeRecovery();
+        bool combatIdle = usesCombatIdle && UsesMeleeCoordination && targetVisible &&
+            !IsBeingTakenDown && !IsDead() && !attackInProgress &&
+            (recovering || (stationary &&
+            (waitingIdle || nearCombat || current == Enemystate.Attack)));
+
+        bool suffocation = usesSuffocationAnimation && current == Enemystate.Searching && IsSuffocating;
+        bool searchAnimation = usesSearchingAnimation && current == Enemystate.Searching && !suffocation;
+        bool specialAnimation = suffocation || searchAnimation;
+        if (usesSearchingAnimation) SetAnimatorBool(SearchingHash, searchAnimation);
+        if (usesSuffocationAnimation) SetAnimatorBool(SuffocatingHash, suffocation);
+        if (usesChemicalMoveSpeed) SetAnimatorFloat(ChemicalMoveSpeedHash, 0f, 0.12f);
+        if (usesCombatIdle)
+            SetAnimatorBool(CombatIdleHash, combatIdle && !specialAnimation);
         if (usesMoveSpeed)
             SetAnimatorFloat(MoveSpeedHash, AgentReady() ? NavMeshAgent.velocity.magnitude : 0f, 0.12f);
-        SetAnimatorBool(IsIdleHash, idle);
-        SetAnimatorBool(IsWalkingHash, walking && !(current == Enemystate.Searching && !searchingForPoint));
-        SetAnimatorBool(IsChasingHash, chasing);
-        SetAnimatorBool(IsProcessingHash, processing);
+        SetAnimatorBool(IsIdleHash, idle && !combatIdle && !specialAnimation);
+        SetAnimatorBool(IsWalkingHash, walking && !combatIdle && !specialAnimation && !(current == Enemystate.Searching && !searchingForPoint));
+        SetAnimatorBool(IsChasingHash, chasing && !combatIdle && !specialAnimation);
+        SetAnimatorBool(IsProcessingHash, processing && !specialAnimation);
+    }
+
+    private void ClearCombatIdle()
+    {
+        if (usesCombatIdle)
+            SetAnimatorBool(CombatIdleHash, false);
     }
 
     public virtual void IdleAnimation()
     {
+        ClearCombatIdle();
         SetAnimatorBool(IsIdleHash, true);
     }
 
