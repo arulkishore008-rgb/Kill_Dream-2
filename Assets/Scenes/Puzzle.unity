@@ -18626,12 +18626,12 @@ PrefabInstance:
         type: 3}
       propertyPath: 'm_Materials.Array.data[0]'
       value: 
-      objectReference: {fileID: 2100000, guid: c2702f6a9f2727d4085bd3bd9dd7ae0f, type: 2}
+      objectReference: {fileID: 2100000, guid: e2f47d10fb6fd364ead34a0aa7a56dfe, type: 2}
     - target: {fileID: 2471297847119062609, guid: 20f29e74fc9f89442a58a4c4685d07b8,
         type: 3}
       propertyPath: 'm_Materials.Array.data[1]'
       value: 
-      objectReference: {fileID: 2100000, guid: 0da6a9d4bea69e247b1a2822bec29d88, type: 2}
+      objectReference: {fileID: 2100000, guid: e2f47d10fb6fd364ead34a0aa7a56dfe, type: 2}
     - target: {fileID: 2793167252615435168, guid: 20f29e74fc9f89442a58a4c4685d07b8,
         type: 3}
       propertyPath: overloadUI
