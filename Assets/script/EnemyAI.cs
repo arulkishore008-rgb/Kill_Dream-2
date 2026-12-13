@@ -191,6 +191,12 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public float hitStaggerDuration = 0.35f;
     public float staggerImmunityTime = 0.65f;
 
+    [Header("Electrical Shock")]
+    [Tooltip("Multiplier applied to the incoming taser shock power when converting it to health damage.")]
+    [Min(0f)] public float shockDamageMultiplier = 0.5f;
+    [Tooltip("How long the enemy remains stunned after an electrical shock.")]
+    [Min(0.1f)] public float shockStunDuration = 4f;
+
     [Header("Nearby Ally Alert")]
     public bool alertNearbyEnemies = true;
     public float allyAlertRadius = 12f;
@@ -1359,18 +1365,23 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     public void Recieveshock(float shockpower)
     {
+        if (IsDead() || IsBeingTakenDown || shockpower <= 0f)
+            return;
+
+        // Reuse the existing health/death pipeline so electrical damage behaves
+        // consistently with bullets and other damage sources.
+        float shockDamage = shockpower * Mathf.Max(0f, shockDamageMultiplier);
+        if (shockDamage > 0f)
+            takeDamage(shockDamage);
+
+        // Damage may have killed the enemy. Otherwise apply the electrical stun
+        // independently from the damage amount so the stun duration is predictable.
         if (IsDead() || IsBeingTakenDown)
             return;
 
-        investigatingScent = false;
-        investigatedScent = null;
-        if (targetVisible && player != null && CanseePlayer())
-            RememberPosition(player.position);
-        else if (!hasKnownPosition)
-            RememberPosition(transform.position);
-
-        targetAlerted = true;
-        BeginHitReaction(Mathf.Clamp(shockpower, 0.2f, 3f));
+        BeginHitReaction(Mathf.Max(0.1f, shockStunDuration));
+        if (logStateChanges)
+            Debug.Log($"[Electrical] {name}: shocked for {shockDamage:0.0} damage, stunned for {shockStunDuration:0.0}s.", this);
     }
 
     // The player's animation supplies the knife motion for a synchronized takedown.
