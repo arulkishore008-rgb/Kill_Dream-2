@@ -25,7 +25,7 @@ Transform:
   m_GameObject: {fileID: 74000000}
   serializedVersion: 2
   m_LocalRotation: {x: 0.08852904, y: 0.70154303, z: 0.70154303, w: 0.088529065}
-  m_LocalPosition: {x: 0.004999995, y: 0.073899984, z: -0.031000018}
+  m_LocalPosition: {x: 0.0055, y: 0.0757, z: -0.0099}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -56,7 +56,7 @@ Transform:
   m_GameObject: {fileID: 74000002}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: -0.70710677, w: 0.70710677}
-  m_LocalPosition: {x: -0.0116, y: 0.079, z: 0.0194}
+  m_LocalPosition: {x: -0.0116, y: 0.0832, z: 0.0194}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -392,7 +392,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0.2509992, y: -1.033, z: 0.60100067}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalScale: {x: 0.7, y: 0.7, z: 0.7}
   m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 74000001}
@@ -437,13 +437,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c53bd4788b205094db824434af3646d8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EquippableGun
-  damage: 15
-  shotsPerSecond: 9
-  range: 120
+  damage: 7
+  shotsPerSecond: 15
+  range: 70
   automaticFire: 1
   hipSpread: 1.5
   aimSpread: 0.15
   recoilPerShot: 1.2
+  magazineCapacity: 30
+  magazineAmmo: 30
+  maxReserveAmmo: 90
+  reserveAmmo: 90
+  reloadDuration: 1.4
+  emptyClickAudio: {fileID: 0}
+  reloadAudio: {fileID: 0}
   adsLocalPositionOffset: {x: 0, y: -0.1, z: 0.12}
   adsLocalEulerOffset: {x: 0, y: 0, z: 0}
   muzzle: {fileID: 8110515582395084681}

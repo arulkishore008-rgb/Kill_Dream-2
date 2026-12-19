@@ -1,21 +1,43 @@
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// Put this on the player alongside fpsmovement.
-// This controller uses the existing Items, Inventoryslot and PickupItem classes.
 [DefaultExecutionOrder(-50)]
 public class Inventorynew : MonoBehaviour
 {
     public static Inventorynew instance;
 
+    private struct SavedWeaponAmmo
+    {
+        public int magazine;
+        public int reserve;
+    }
+
     [Header("Eight-Slot Hotbar")]
     public GameObject InventorySlotParent;
-    public GameObject Container;
     public Transform Hand;
     public float equippedOpacity = 0.95f;
     public float NormalOpacity = 0.5f;
     public bool scrollSkipsEmptySlots = true;
+
+    [Header("HUD")]
+    [Tooltip("UI Image inside Canvas > HUD > Panel > Icon.")]
+    [SerializeField] private Image EquippedItemIcon;
+    [Tooltip("TMP_Text inside Canvas > HUD > Panel > ItemCountText showing stack quantity (e.g., x3).")]
+    [SerializeField] private TMP_Text EquippedItemCountText;
+    [Tooltip("{0} = stack count, {1} = item name. Use \"x{0}\" for \"x3\" or \"{1} x{0}\" for \"Grenade x3\".")]
+    [SerializeField] private string countFormat = "x{0}";
+    [Tooltip("Hide the count text when holding 1 item (SMG, Knife) and show it when holding 2 or more (Grenade x3).")]
+    [SerializeField] private bool hideCountWhenSingle = true;
+
+    [Header("Pickup Notification HUD")]
+    [Tooltip("TMP_Text inside Canvas > HUD > PickupNotificationText.")]
+    [SerializeField] private TMP_Text pickupNotificationText;
+    [Tooltip("{0} = item name, {1} = picked up amount.")]
+    [SerializeField] private string pickupFormat = "Picked up {0} x{1}";
+    [Min(0.2f)][SerializeField] private float pickupDisplayDuration = 2f;
+    [Min(0.05f)][SerializeField] private float pickupFadeDuration = 0.4f;
 
     [Header("SMG Hand Placement")]
     [Tooltip("Drag the SMG item used by the hotbar here.")]
@@ -46,17 +68,23 @@ public class Inventorynew : MonoBehaviour
     public List<Items> InventoryList = new List<Items>();
 
     private readonly List<Inventoryslot> inventoryslots = new List<Inventoryslot>();
+    private readonly Dictionary<Items, SavedWeaponAmmo> savedAmmoByWeapon = new Dictionary<Items, SavedWeaponAmmo>();
     private int InventoryIndex;
     private GameObject CurrentHandItem;
+    private EquippableGun currentEquippedGun;
     private PickupItem lookedAtItem;
     private Renderer highlightedRenderer;
     private Material[] savedMaterials;
     private fpsmovement playerMovement;
+    private Items lastHudItem;
+    private int lastHudAmount = -1;
+    private float pickupNotificationTimer;
 
-    public bool IsOpen => Container != null && Container.activeSelf;
+    public bool IsOpen => false;
     public int SelectedIndex => InventoryIndex;
     public bool IsLookingAtPickup => lookedAtItem != null;
     public GameObject CurrentHeldObject => CurrentHandItem;
+    public EquippableGun CurrentEquippedGun => currentEquippedGun;
     public Items SelectedItem => GetSelectedItem();
 
     private void Awake()
@@ -69,6 +97,12 @@ public class Inventorynew : MonoBehaviour
         playerMovement = GetComponent<fpsmovement>();
         if (playerCamera == null && playerMovement != null) playerCamera = playerMovement.Camera;
         if (playerCamera == null) playerCamera = GetComponentInChildren<Camera>();
+
+        if (pickupNotificationText != null)
+        {
+            pickupNotificationText.alpha = 0f;
+            pickupNotificationText.gameObject.SetActive(false);
+        }
 
         if (InventorySlotParent == null)
         {
@@ -89,7 +123,6 @@ public class Inventorynew : MonoBehaviour
 
     private void Start()
     {
-        // Reset hotbar and load exactly three starting items into slots 1, 2 and 3.
         for (int i = 0; i < inventoryslots.Count; i++)
         {
             Items weapon = (i < 3 && startingWeapons != null && i < startingWeapons.Length)
@@ -110,28 +143,43 @@ public class Inventorynew : MonoBehaviour
     private void Update()
     {
         UpdateSmgPlacement();
-        if (Input.GetKeyDown(KeyCode.Tab)) ToggleInventory();
-
-        if (!IsOpen)
-        {
-            DetectLookedAtItem();
-            Pickup();
-            HandleHotbar();
-            HandleDropEquippeditem();
-        }
-        else
-        {
-            SetHighlightedItem(null);
-        }
+        DetectLookedAtItem();
+        Pickup();
+        HandleHotbar();
+        HandleDropEquippeditem();
+        SyncEquippedItemHUD();
+        UpdatePickupNotification();
     }
 
-    private void ToggleInventory()
+    public void ShowPickupNotification(string itemName, int amount)
     {
-        if (Container == null) return;
-        bool open = !Container.activeSelf;
-        Container.SetActive(open);
-        Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
-        Cursor.visible = open;
+        if (pickupNotificationText == null || string.IsNullOrWhiteSpace(itemName) || amount <= 0)
+            return;
+
+        pickupNotificationText.text = string.Format(pickupFormat, itemName, amount);
+        pickupNotificationText.alpha = 1f;
+        pickupNotificationText.gameObject.SetActive(true);
+        pickupNotificationTimer = Mathf.Max(0.2f, pickupDisplayDuration) + Mathf.Max(0.05f, pickupFadeDuration);
+    }
+
+    private void UpdatePickupNotification()
+    {
+        if (pickupNotificationText == null || pickupNotificationTimer <= 0f)
+            return;
+
+        pickupNotificationTimer -= Time.deltaTime;
+        if (pickupNotificationTimer <= 0f)
+        {
+            pickupNotificationTimer = 0f;
+            pickupNotificationText.alpha = 0f;
+            pickupNotificationText.gameObject.SetActive(false);
+            return;
+        }
+
+        float fadeDuration = Mathf.Max(0.05f, pickupFadeDuration);
+        pickupNotificationText.alpha = pickupNotificationTimer < fadeDuration
+            ? Mathf.Clamp01(pickupNotificationTimer / fadeDuration)
+            : 1f;
     }
 
     public void HandleHotbar()
@@ -149,7 +197,6 @@ public class Inventorynew : MonoBehaviour
         float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (Mathf.Abs(scroll) < 0.001f || count == 0) return;
 
-        // Up = previous, down = next. Wrap around just like an FPS weapon cycle.
         int direction = scroll > 0f ? -1 : 1;
         for (int step = 1; step <= count; step++)
         {
@@ -183,12 +230,72 @@ public class Inventorynew : MonoBehaviour
         }
     }
 
+    private void SyncEquippedItemHUD()
+    {
+        Items currentItem = GetSelectedItem();
+        int currentAmount = GetEquippedItemAmount();
+        if (currentItem != lastHudItem || currentAmount != lastHudAmount)
+            UpdateEquippedItemHUD();
+    }
+
+    public void UpdateEquippedItemHUD()
+    {
+        Items item = GetSelectedItem();
+        int amount = GetEquippedItemAmount();
+        lastHudItem = item;
+        lastHudAmount = amount;
+
+        if (EquippedItemIcon != null)
+        {
+            if (item != null && item.icon != null)
+            {
+                EquippedItemIcon.sprite = item.icon;
+                EquippedItemIcon.enabled = true;
+            }
+            else
+            {
+                EquippedItemIcon.sprite = null;
+                EquippedItemIcon.enabled = false;
+            }
+        }
+
+        if (EquippedItemCountText != null)
+        {
+            bool showCount = item != null && amount > 0 && (!hideCountWhenSingle || amount > 1);
+            if (showCount)
+            {
+                EquippedItemCountText.text = string.Format(countFormat, amount, item.name);
+                EquippedItemCountText.enabled = true;
+            }
+            else
+            {
+                EquippedItemCountText.text = string.Empty;
+                EquippedItemCountText.enabled = false;
+            }
+        }
+    }
+
+    private void SaveActiveGunAmmo()
+    {
+        if (heldGunItem == null || currentEquippedGun == null)
+            return;
+
+        savedAmmoByWeapon[heldGunItem] = new SavedWeaponAmmo
+        {
+            magazine = currentEquippedGun.magazineAmmo,
+            reserve = currentEquippedGun.reserveAmmo
+        };
+    }
+
     public void Equipping()
     {
+        SaveActiveGunAmmo();
+
         heldGunItem = null;
         heldLeftGrip = null;
+        currentEquippedGun = null;
         offsetsApplied = false;
-        // Reset aiming and shooting BEFORE destroying the old weapon object.
+
         if (playerMovement != null) playerMovement.SetEquippedGun(null, Hand);
         if (CurrentHandItem != null)
         {
@@ -197,6 +304,8 @@ public class Inventorynew : MonoBehaviour
         }
 
         Items item = GetSelectedItem();
+        UpdateEquippedItemHUD();
+
         if (item == null || item.handPrefab == null || Hand == null) return;
 
         CurrentHandItem = Instantiate(item.handPrefab, Hand);
@@ -204,19 +313,78 @@ public class Inventorynew : MonoBehaviour
         CurrentHandItem.transform.localRotation = Quaternion.identity;
 
         EquippableGun gun = CurrentHandItem.GetComponentInChildren<EquippableGun>(true);
+        currentEquippedGun = gun;
+        heldGunItem = item;
+
+        if (gun != null)
+        {
+            if (savedAmmoByWeapon.TryGetValue(item, out SavedWeaponAmmo stored))
+            {
+                gun.SetAmmoState(stored.magazine, stored.reserve);
+            }
+            else
+            {
+                savedAmmoByWeapon[item] = new SavedWeaponAmmo
+                {
+                    magazine = gun.magazineAmmo,
+                    reserve = gun.reserveAmmo
+                };
+                gun.NotifyAmmoChanged();
+            }
+        }
+
         Transform holder = Hand;
         if (gun != null && playerMovement != null && playerMovement.TryGetComponent(out WeaponHandIK handIK))
             holder = handIK.MountGun(gun, CurrentHandItem.transform, Hand);
         if (gun != null && holder != Hand)
         {
-            // MountGun has already aligned the right wrist and scaled the held model.
-            heldGunItem = item;
             mountedLocalPosition = CurrentHandItem.transform.localPosition;
             heldLeftGrip = gun.transform.Find("KD_LeftWrist");
             if (heldLeftGrip != null) authoredGripPosition = heldLeftGrip.localPosition;
             UpdateSmgPlacement();
         }
         if (playerMovement != null) playerMovement.SetEquippedGun(gun, holder);
+    }
+
+    public int AddReserveAmmo(int amount, Items targetWeaponItem = null)
+    {
+        if (amount <= 0) return 0;
+
+        if (currentEquippedGun != null && (targetWeaponItem == null || heldGunItem == targetWeaponItem))
+        {
+            int added = currentEquippedGun.AddReserveAmmo(amount);
+            if (added > 0)
+                SaveActiveGunAmmo();
+            return added;
+        }
+
+        if (targetWeaponItem != null && targetWeaponItem.handPrefab != null && HasItemInHotbar(targetWeaponItem))
+        {
+            EquippableGun prefabGun = targetWeaponItem.handPrefab.GetComponentInChildren<EquippableGun>(true);
+            if (prefabGun == null) return 0;
+
+            SavedWeaponAmmo state = savedAmmoByWeapon.TryGetValue(targetWeaponItem, out SavedWeaponAmmo stored)
+                ? stored
+                : new SavedWeaponAmmo { magazine = prefabGun.magazineAmmo, reserve = prefabGun.reserveAmmo };
+
+            int clampedReserve = Mathf.Clamp(state.reserve + amount, 0, prefabGun.maxReserveAmmo);
+            int added = clampedReserve - state.reserve;
+            if (added > 0)
+            {
+                state.reserve = clampedReserve;
+                savedAmmoByWeapon[targetWeaponItem] = state;
+            }
+            return added;
+        }
+
+        return 0;
+    }
+
+    private bool HasItemInHotbar(Items item)
+    {
+        foreach (Inventoryslot slot in inventoryslots)
+            if (slot.Hasitem() && slot.GetItem() == item) return true;
+        return false;
     }
 
     private void UpdateSmgPlacement()
@@ -234,7 +402,6 @@ public class Inventorynew : MonoBehaviour
 
     private static Vector3 MetresInParent(Transform parent, Vector3 metres)
     {
-        // InverseTransformVector accounts for the SMG's equipped scale.
         return parent.InverseTransformVector(parent.rotation * metres);
     }
 
@@ -245,7 +412,6 @@ public class Inventorynew : MonoBehaviour
         return slot.Hasitem() ? slot.GetItem() : null;
     }
 
-    // Existing callers can continue using AddItem(item, amount).
     public void AddItem(Items itemToAdd, int amount)
     {
         int added = TryAddItem(itemToAdd, amount);
@@ -253,14 +419,12 @@ public class Inventorynew : MonoBehaviour
             Debug.Log("Inventory full. Could not add " + (amount - added) + " units.", this);
     }
 
-    // Returns the number of units inserted, so the world pickup is not lost when full.
     public int TryAddItem(Items itemToAdd, int amount)
     {
         if (itemToAdd == null || amount <= 0) return 0;
         int remaining = amount;
         int stackLimit = Mathf.Max(1, itemToAdd.maxStacksize);
 
-        // Fill existing stacks first.
         foreach (Inventoryslot slot in inventoryslots)
         {
             if (!slot.Hasitem() || slot.GetItem() != itemToAdd) continue;
@@ -272,7 +436,6 @@ public class Inventorynew : MonoBehaviour
             if (remaining == 0) break;
         }
 
-        // Then use empty slots, including empty starting slots after a weapon is dropped.
         if (remaining > 0)
         {
             foreach (Inventoryslot slot in inventoryslots)
@@ -289,14 +452,15 @@ public class Inventorynew : MonoBehaviour
         if (inserted > 0)
         {
             RefreshInventoryList();
-            // Only respawn hand item if the contents of the selected slot actually changed.
             Items newSelectedItem = GetSelectedItem();
-            if (CurrentHandItem == null && newSelectedItem != null) Equipping();
+            if (CurrentHandItem == null && newSelectedItem != null)
+                Equipping();
+            else
+                UpdateEquippedItemHUD();
         }
         return inserted;
     }
 
-    // Compatibility wrapper. Slots already own their icons. Never instantiate a second set of UI slots.
     public void AddItemToInventory(Items newItem) => AddItem(newItem, 1);
 
     private void RefreshInventoryList()
@@ -319,6 +483,8 @@ public class Inventorynew : MonoBehaviour
             Debug.Log("Inventory is full. Pickup remains in the world.", this);
             return;
         }
+
+        ShowPickupNotification(itemData.name, added);
 
         PickupItem picked = lookedAtItem;
         if (added >= originalAmount)
@@ -368,7 +534,6 @@ public class Inventorynew : MonoBehaviour
         lookedAtItem = null;
     }
 
-    // G drops the selected item. Q remains reserved for GrappleHook.
     public void HandleDropEquippeditem()
     {
         if (!Input.GetKeyDown(KeyCode.G)) return;
@@ -382,7 +547,8 @@ public class Inventorynew : MonoBehaviour
             return;
         }
 
-        // Items.Prefab must be the WORLD pickup prefab, not the in-hand prefab.
+        SaveActiveGunAmmo();
+
         Vector3 position = playerCamera.transform.position + playerCamera.transform.forward * dropDistance;
         GameObject dropped = Instantiate(itemData.Prefab, position, Quaternion.identity);
         PickupItem pickup = dropped.GetComponent<PickupItem>();
@@ -413,9 +579,13 @@ public class Inventorynew : MonoBehaviour
         if (remaining <= 0)
         {
             slot.ClearSlot();
-            Equipping(); // Clears held object and disables ADS if this was the final item.
+            Equipping();
         }
-        else slot.SetItem(slot.GetItem(), remaining);
+        else
+        {
+            slot.SetItem(slot.GetItem(), remaining);
+            UpdateEquippedItemHUD();
+        }
         RefreshInventoryList();
     }
 

@@ -11,6 +11,7 @@ public class WeaponHandIK : MonoBehaviour
     [Min(0.01f)] public float smgScale = 8f;
     [Min(0.1f)] public float blendSpeed = 8f;
     private Transform leftGrip, rightGrip;
+    private Transform externalLeftGrip;
     private EquippableGun currentGun;
     [Range(0f, 1f)] public float fingerCurl = 0.8f;
     private readonly System.Collections.Generic.List<Finger> fingers = new System.Collections.Generic.List<Finger>();
@@ -44,6 +45,10 @@ public class WeaponHandIK : MonoBehaviour
         }
     }
 
+    public void SetExternalLeftGrip(Transform grip)
+    {
+        externalLeftGrip = grip;
+    }
     private void RestoreFingerAnimation()
     {
         foreach (Finger finger in fingers)
@@ -106,23 +111,45 @@ public class WeaponHandIK : MonoBehaviour
     private void Update()
     {
         RestoreFingerAnimation();
-        Drive(leftArmIK, leftHandTarget, leftGrip);
-        Drive(rightArmIK, rightHandTarget, rightGrip);
+
+        if (currentGun != null && currentGun.isActiveAndEnabled)
+        {
+            Drive(leftArmIK, leftHandTarget, leftGrip, true);
+            Drive(rightArmIK, rightHandTarget, rightGrip, true);
+        }
+        else
+        {
+            Drive(leftArmIK, leftHandTarget, externalLeftGrip,
+                externalLeftGrip != null);
+
+            Drive(rightArmIK, rightHandTarget, null, false);
+        }
     }
 
-    private void Drive(TwoBoneIKConstraint arm, Transform target, Transform grip)
+    private void Drive(
+      TwoBoneIKConstraint arm,
+      Transform target,
+      Transform grip,
+      bool enabled)
     {
-        if (arm == null || target == null) return;
-        if (currentGun == null || !currentGun.isActiveAndEnabled || grip == null ||
+        if (arm == null || target == null)
+            return;
+
+        if (!enabled || grip == null ||
             (arm.data.tip != null && grip.IsChildOf(arm.data.tip)))
         {
-            arm.weight = 0f;
+            arm.weight = Mathf.MoveTowards(
+                arm.weight, 0f, blendSpeed * Time.deltaTime
+            );
             return;
         }
-        target.SetPositionAndRotation(grip.position, grip.rotation);
-        arm.weight = Mathf.MoveTowards(arm.weight, 1f, blendSpeed * Time.deltaTime);
-    }
 
+        target.SetPositionAndRotation(grip.position, grip.rotation);
+
+        arm.weight = Mathf.MoveTowards(
+            arm.weight, 1f, blendSpeed * Time.deltaTime
+        );
+    }
     private void ResetWeights()
     {
         if (leftArmIK != null) leftArmIK.weight = 0f;

@@ -22,7 +22,6 @@ public class TaserThrow : MonoBehaviour
 
     public void TriggerAreaShock()
     {
-        if (hasDischarged) return;
         hasDischarged = true;
 
         if (electricalSparksEffect != null)
@@ -35,14 +34,14 @@ public class TaserThrow : MonoBehaviour
         Collider[] colliders = Physics.OverlapSphere(transform.position,
             shockRadius, affectedLayers, QueryTriggerInteraction.Collide);
 
-        HashSet<Ishockable> shockedObjects = new HashSet<Ishockable>();
+        HashSet<Ishockable> shockTargets = new HashSet<Ishockable>();
         HashSet<Iignitable> ignitedObjects = new HashSet<Iignitable>();
 
         foreach (Collider nearbyCollider in colliders)
         {
             Ishockable shockable = nearbyCollider.GetComponentInParent<Ishockable>();
-            if (shockable != null && shockedObjects.Add(shockable))
-                shockable.Recieveshock(shockPower);
+            if (shockable != null)
+                shockTargets.Add(shockable);
 
             Iignitable ignitable = nearbyCollider.GetComponentInParent<Iignitable>();
             if (ignitable != null && ignitedObjects.Add(ignitable))
@@ -51,6 +50,10 @@ public class TaserThrow : MonoBehaviour
                 Debug.Log("Thrown taser ignited: " + nearbyCollider.name, this);
             }
         }
+
+        // Conductors and direct targets are discharged together. This shares
+        // one de-duplication set across the whole event, preventing double shocks.
+        ElectricalConductor.Discharge(shockTargets, shockPower);
 
         Destroy(gameObject);
     }

@@ -291,7 +291,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0.25}
   m_AnchorMax: {x: 1, y: 0.75}
-  m_AnchoredPosition: {x: -5, y: 0}
+  m_AnchoredPosition: {x: 5, y: 0}
   m_SizeDelta: {x: -20, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!1 &5076138023738084849
@@ -406,7 +406,7 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 0}
   m_FillRect: {fileID: 4865198217413552755}
   m_HandleRect: {fileID: 0}
-  m_Direction: 0
+  m_Direction: 1
   m_MinValue: 0
   m_MaxValue: 1
   m_WholeNumbers: 0
@@ -629,7 +629,7 @@ PrefabInstance:
     - target: {fileID: 8454972392071570096, guid: cd3e576cbbc69854d8ac01b4c27146f3,
         type: 3}
       propertyPath: bloodDroplets
-      value: 48
+      value: 200
       objectReference: {fileID: 0}
     - target: {fileID: 8454972392071570096, guid: cd3e576cbbc69854d8ac01b4c27146f3,
         type: 3}
@@ -686,6 +686,16 @@ PrefabInstance:
       propertyPath: 'patrolpoints.Array.data[1]'
       value: 
       objectReference: {fileID: 5334753796893335368}
+    - target: {fileID: 8482371294465499888, guid: cd3e576cbbc69854d8ac01b4c27146f3,
+        type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0.202
+      objectReference: {fileID: 0}
+    - target: {fileID: 8482371294465499888, guid: cd3e576cbbc69854d8ac01b4c27146f3,
+        type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 1.62
+      objectReference: {fileID: 0}
     - target: {fileID: 8811124963331755064, guid: cd3e576cbbc69854d8ac01b4c27146f3,
         type: 3}
       propertyPath: m_Name

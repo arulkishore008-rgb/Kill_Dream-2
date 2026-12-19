@@ -15,6 +15,6 @@ MonoBehaviour:
   Weapon_names: Knife
   Prefab: {fileID: 7944513620239222198, guid: c83ebaec28a2f89469f7fb74819aa0e3, type: 3}
   maxStacksize: 1
-  icon: {fileID: 21300000, guid: 029226d42bacd1f4abda44026066131c, type: 3}
+  icon: {fileID: 21300000, guid: 327cd9ea0d4ccda4985006f18616767f, type: 3}
   handPrefab: {fileID: 7944513620239222198, guid: c83ebaec28a2f89469f7fb74819aa0e3,
     type: 3}

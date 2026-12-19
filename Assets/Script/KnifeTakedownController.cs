@@ -17,7 +17,7 @@ public class KnifeTakedownController : MonoBehaviour
     [Min(0f)] public float maximumHeightDifference = 0.7f;
     public bool usePlayerAnimation = true;
     public bool useGuardIdlePose;
-    public bool allowCrouchedTakedown;
+    [HideInInspector] public bool allowCrouchedTakedown; // Legacy serialized field; takedowns now always require a completed stand-up.
     public bool requireKnifeEquipped = true;
     public LayerMask alignmentObstacleMask = ~0;
     public bool allowTargetOverlap = true;
@@ -98,17 +98,29 @@ public class KnifeTakedownController : MonoBehaviour
         return false;
     }
 
-    public string CheckStart(EnemyAI enemy, bool details)
+    public string CheckStart(EnemyAI enemy, bool details, bool allowStandTransition = false)
     {
         if (!isActiveAndEnabled || IsActive) return "Controller disabled or busy.";
         if (movement == null || body == null || capsule == null || capsule.direction != 1) return "Assign player movement, Rigidbody and Y-axis CapsuleCollider.";
         if (!movement.isActiveAndEnabled || movement.CurrentHealth <= 0f) return "Player unavailable.";
         if (!HasKnifeEquipped) return "Equip the knife hand prefab with KnifeEquippedMarker.";
         if (!fpsmovement.Canjump) return "Player must be grounded.";
-        if (!allowCrouchedTakedown && movement.IsCrouching) return "Stand before takedown.";
+        if (!movement.IsPostureFullyStanding)
+        {
+            if (!allowStandTransition) return "Stand before takedown.";
+            if (!movement.CanStand(enemy)) return "Not enough overhead clearance to stand before takedown.";
+        }
         if (movement.IsGrappling || movement.IsInventoryOpen || (wallrun != null && wallrun.IsWallrunning)) return "Finish traversal and close inventory first.";
         if (enemy == null || !enemy.isActiveAndEnabled || enemy.IsDead() || enemy.IsBeingTakenDown) return "Guard unavailable.";
-        if (enemy.IsInCombat) return "Guard is in combat.";
+
+        bool smokeDisoriented =
+            enemy.IsInsideSmoke &&
+            !enemy.HasVisualContact &&
+            enemy.DebugState == EnemyAI.Enemystate.Searching;
+
+        if (enemy.IsInCombat && !smokeDisoriented)
+            return "Guard is in combat. Use smoke to break visual contact before takedown.";
+
         Transform marker = FindAnchor(enemy);
         if (marker == null) return "Add TakeDownAnchor as a direct child of the moving enemy root.";
         CapsuleCollider guardCapsule = enemy.GetComponent<CapsuleCollider>();

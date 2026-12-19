@@ -31,7 +31,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0.4, y: 0.09833787, z: 0.2606033}
+  m_LocalScale: {x: 0.05, y: 0.05, z: 0.05}
   m_ConstrainProportionsScale: 1
   m_Children:
   - {fileID: 3836677318081638065}
@@ -44,7 +44,7 @@ MeshFilter:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6919837752021098982}
-  m_Mesh: {fileID: 10208, guid: 0000000000000000e000000000000000, type: 0}
+  m_Mesh: {fileID: 4300004, guid: c3bca0a8307ab7f4cb429921d606d5c4, type: 3}
 --- !u!23 &8198438018651175798
 MeshRenderer:
   m_ObjectHideFlags: 0
@@ -70,7 +70,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: d102225e99871b94b94e8d6c5bed12b1, type: 2}
+  - {fileID: 2100000, guid: 7797addb9fa28c64685cea2f7597f688, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -156,9 +156,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 28c523b8ae810b24289a517ec958643b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Grenade
-  delay: 3
-  Radius: 10
-  ExplosiveForce: 2000
+  delay: 5
+  Radius: 7
+  ExplosiveForce: 1000
   ExplosiveEffect: {fileID: 100008, guid: 06736895ea0a4ff408d25e6684dce797, type: 3}
   EnemyLayer:
     serializedVersion: 2

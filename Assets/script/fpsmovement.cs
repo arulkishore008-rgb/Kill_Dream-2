@@ -69,6 +69,22 @@ public class fpsmovement : MonoBehaviour
     public LayerMask crouchOverheadMask = ~0;
     public bool IsCrouching { get; private set; }
 
+    [Header("Crouch / Stand Transitions")]
+    [Min(0.1f)] public float standUpColliderSpeed = 8f;
+    [Min(0.1f)] public float standUpCameraSmooth = 18f;
+    [Min(0.001f)] public float postureHeightTolerance = 0.015f;
+    [Min(0.001f)] public float postureCameraTolerance = 0.075f;
+    [Min(0f)] public float standActionSettleTime = 0.12f;
+    [Min(0f)] public float takedownIdleSpeedThreshold = 0.12f;
+
+    public bool IsPostureFullyStanding => bodyCapsule != null && !IsCrouching &&
+        bodyCapsule.height >= standingCapsuleHeight - Mathf.Max(0.001f, postureHeightTolerance) &&
+        Mathf.Abs(cameraBasePosition.y - cameraRestPosition.y) <= Mathf.Max(0.001f, postureCameraTolerance);
+
+    public bool IsReadyForTakedownAfterStand => IsPostureFullyStanding && standingReadySince >= 0f &&
+        Time.time - standingReadySince >= Mathf.Max(0f, standActionSettleTime) &&
+        Currentspeed <= Mathf.Max(0f, takedownIdleSpeedThreshold) && Canjump && takedownCameraWeight <= 0.01f;
+
     [Header("Camera / Wallrun Tilt")]
     public float Maxtilt = 12f;
     public float Tiltspeed = 8f;
@@ -143,16 +159,17 @@ public class fpsmovement : MonoBehaviour
     public LayerMask ShootLayers = ~0;
     public float recoilRecovery = 12f;
     public float aimTransitionSpeed = 11f;
+    public KeyCode reloadKey = KeyCode.R;
     [Tooltip("Optional default. Inventorynew assigns its Hand transform during equip.")]
     public Transform weaponRoot;
+    [Tooltip("Optional HUD counter that updates automatically when shooting or picking up ammo.")]
+    [SerializeField] private AmmoUI ammoUI;
     public bool IsAiming { get; private set; }
     public bool IsGrappling { get; private set; }
-
 
     private KnifeTakedownController knifeTakedown;
 
     public bool IsTakedownLocked { get; private set; }
-
 
     [Header("Takedown")]
     [HideInInspector] public float takedownDistance = 2.5f;
@@ -225,6 +242,8 @@ public class fpsmovement : MonoBehaviour
     private Vignette takedownVignette;
     private Volume configuredTakedownVolume;
     private bool cameraInitialized;
+    private float standingReadySince = -1f;
+    private EnemyAI pendingTakedownTarget;
     private Vector2 moveInput;
     private float yaw;
     private float pitch;
@@ -277,6 +296,7 @@ public class fpsmovement : MonoBehaviour
         cameraRestPosition = camHolder.localPosition;
         cameraBasePosition = cameraRestPosition;
         cameraInitialized = true;
+        standingReadySince = Time.time;
         InitializeTakedownVolume();
         if (weaponRoot != null)
         {
@@ -333,8 +353,9 @@ public class fpsmovement : MonoBehaviour
         Look();
         ThrowObjects();
         UpdateAiming();
+        HandleReload();
         HandleShooting();
-        if (!HandleTakedown()) Interactable();
+        if (!TryInteractElectricalWire() && !HandleTakedown()) Interactable();
         UpdateAnimation();
         UpdateStatusBars(Time.deltaTime);
     }
@@ -345,6 +366,7 @@ public class fpsmovement : MonoBehaviour
     {
         if (rb == null || rb.isKinematic || IsTakedownLocked || IsGrappling ||
             (wallrun != null && wallrun.IsWallrunning)) return;
+        pendingTakedownTarget = null;
         DropProp();
         blastRecoveryUntil = Mathf.Max(blastRecoveryUntil, Time.time + Mathf.Max(0f, recoveryDuration));
         jumpQueued = false;
@@ -355,15 +377,16 @@ public class fpsmovement : MonoBehaviour
     private void FixedUpdate()
     {
         CarryProp();
-        if (IsTakedownLocked || Time.time < blastRecoveryUntil) { jumpQueued = false; return; }
         UpdateCrouchCollider();
+        if (IsTakedownLocked || Time.time < blastRecoveryUntil) { jumpQueued = false; return; }
 
-        if (IsGrappling) return; // GrappleHook moves the Rigidbody while hooked.
-        if (wallrun != null && wallrun.IsWallrunning) return; // Wallrunning owns horizontal velocity.
+        if (IsGrappling) return;
+        if (wallrun != null && wallrun.IsWallrunning) return;
 
         Vector3 wishDirection = (transform.forward * moveInput.y + transform.right * moveInput.x);
         if (wishDirection.sqrMagnitude > 1f) wishDirection.Normalize();
-        float speed = IsCrouching ? crouchSpeed : IsSprinting ? Sprintspeed : walkspeed;
+        bool postureReady = IsPostureFullyStanding;
+        float speed = !postureReady ? crouchSpeed : IsSprinting ? Sprintspeed : walkspeed;
         if (IsAiming) speed *= aimMoveMultiplier;
         Targetspeed = moveInput.sqrMagnitude > 0.01f ? speed : 0f;
 
@@ -380,9 +403,13 @@ public class fpsmovement : MonoBehaviour
 
         if (jumpQueued)
         {
-            jumpQueued = false;
-            if (Canjump && !IsCrouching && !IsTakedownLocked)
+            if (!Canjump || IsTakedownLocked || IsGrappling || IsInventoryOpen || CurrentHealth <= 0f)
             {
+                jumpQueued = false;
+            }
+            else if (IsPostureFullyStanding)
+            {
+                jumpQueued = false;
                 Vector3 v = rb.linearVelocity;
                 rb.linearVelocity = new Vector3(v.x, Mathf.Max(v.y, 0f), v.z);
                 rb.AddForce(Vector3.up * jumpforce, ForceMode.Impulse);
@@ -421,7 +448,12 @@ public class fpsmovement : MonoBehaviour
             ? (standingCapsuleHeight - bodyCapsule.height) * crouchCameraMultiplier
             : 0f;
         Vector3 desiredCameraPosition = cameraRestPosition + targetOffset + Vector3.down * crouchCameraOffset;
-        cameraBasePosition = Vector3.Lerp(cameraBasePosition, desiredCameraPosition, 1f - Mathf.Exp(-cameraPositionSmooth * dt));
+        bool raisingFromCrouch = !IsCrouching && bodyCapsule != null &&
+            bodyCapsule.height < standingCapsuleHeight - Mathf.Max(0.001f, postureHeightTolerance);
+        float postureCameraSpeed = raisingFromCrouch ? standUpCameraSmooth : cameraPositionSmooth;
+        cameraBasePosition = Vector3.Lerp(cameraBasePosition, desiredCameraPosition,
+            1f - Mathf.Exp(-Mathf.Max(0.1f, postureCameraSpeed) * dt));
+        UpdateStandingReadiness();
         SampleTakedownShake(dt, out Vector3 positionShake, out Vector3 rotationShake);
         Vector3 cinematicOffset = takedownCameraOffset * takedownCameraWeight + positionShake;
         camHolder.localPosition = cameraBasePosition + LimitTakedownCameraOffset(cinematicOffset);
@@ -651,6 +683,8 @@ public class fpsmovement : MonoBehaviour
     private void OnDisable()
     {
         IsSprinting = false;
+        pendingTakedownTarget = null;
+        jumpQueued = false;
         DropProp();
         ResetTakedownEffects();
     }
@@ -673,10 +707,19 @@ public class fpsmovement : MonoBehaviour
         if (bodyCapsule == null || bodyCapsule.direction != 1 || standingCapsuleHeight <= 0f)
             return;
 
-        if (!IsCrouching && bodyCapsule.height < standingCapsuleHeight - 0.02f && !CanStand())
+        if (!IsCrouching && bodyCapsule.height < standingCapsuleHeight - postureHeightTolerance && !CanStand(pendingTakedownTarget))
+        {
             IsCrouching = true;
+            standingReadySince = -1f;
+            jumpQueued = false;
+            if (pendingTakedownTarget != null)
+            {
+                ReportTakedown("Stand-up cancelled: there is no longer enough room to stand.");
+                pendingTakedownTarget = null;
+            }
+        }
 
-        if (IsInventoryOpen || IsGrappling || IsTakedownLocked || !Canjump ||
+        if (IsInventoryOpen || IsGrappling || IsTakedownLocked || pendingTakedownTarget != null || jumpQueued || !Canjump ||
             (wallrun != null && wallrun.IsWallrunning))
             return;
 
@@ -697,26 +740,44 @@ public class fpsmovement : MonoBehaviour
             return;
 
         float desiredHeight = IsCrouching ? crouchHeight : standingCapsuleHeight;
-        if (!IsCrouching && !CanStand())
+        if (!IsCrouching && !CanStand(pendingTakedownTarget))
         {
             IsCrouching = true;
+            standingReadySince = -1f;
+            jumpQueued = false;
+            if (pendingTakedownTarget != null)
+            {
+                ReportTakedown("Stand-up cancelled: there is no longer enough room to stand.");
+                pendingTakedownTarget = null;
+            }
             desiredHeight = crouchHeight;
         }
 
-        float height = Mathf.MoveTowards(bodyCapsule.height, desiredHeight, crouchHeightChangeSpeed * Time.fixedDeltaTime);
+        bool extending = desiredHeight > bodyCapsule.height;
+        float speed = extending ? standUpColliderSpeed : crouchHeightChangeSpeed;
+        float height = Mathf.MoveTowards(bodyCapsule.height, desiredHeight, Mathf.Max(0.1f, speed) * Time.fixedDeltaTime);
         bodyCapsule.height = height;
         bodyCapsule.center = standingCapsuleCenter - Vector3.up * (standingCapsuleHeight - height) * 0.5f;
     }
 
     public bool SetCrouching(bool crouching)
     {
+        return SetCrouching(crouching, null);
+    }
+
+    public bool SetCrouching(bool crouching, EnemyAI allowedStandOverlap)
+    {
         if (bodyCapsule == null || bodyCapsule.direction != 1 || IsTakedownLocked)
             return false;
 
-        if (!crouching && !CanStand())
+        if (!crouching && !CanStand(allowedStandOverlap))
             return false;
 
+        if (IsCrouching == crouching)
+            return true;
+
         IsCrouching = crouching;
+        standingReadySince = -1f;
         if (crouching)
         {
             jumpQueued = false;
@@ -726,6 +787,11 @@ public class fpsmovement : MonoBehaviour
     }
 
     public bool CanStand()
+    {
+        return CanStand(null);
+    }
+
+    public bool CanStand(EnemyAI allowedOverlap)
     {
         if (bodyCapsule == null || bodyCapsule.direction != 1)
             return false;
@@ -748,25 +814,62 @@ public class fpsmovement : MonoBehaviour
         for (int i = 0; i < hitCount; i++)
         {
             Collider hit = standClearanceHits[i];
-            if (hit != null && !hit.transform.IsChildOf(transform))
-                return false;
+            if (hit == null || hit.transform.IsChildOf(transform) || hit.attachedRigidbody == rb)
+                continue;
+            if (allowedOverlap != null && hit.GetComponentInParent<EnemyAI>() == allowedOverlap)
+                continue;
+            return false;
         }
 
         return true;
     }
 
+    private void UpdateStandingReadiness()
+    {
+        bool capsuleReady = bodyCapsule != null && !IsCrouching &&
+            bodyCapsule.height >= standingCapsuleHeight - Mathf.Max(0.001f, postureHeightTolerance);
+        bool cameraReady = Mathf.Abs(cameraBasePosition.y - cameraRestPosition.y) <= Mathf.Max(0.001f, postureCameraTolerance);
+
+        if (capsuleReady && cameraReady)
+        {
+            if (standingReadySince < 0f)
+                standingReadySince = Time.time;
+        }
+        else
+        {
+            standingReadySince = -1f;
+        }
+    }
+
     private void ReadInput()
     {
-        moveInput = (IsGrappling || IsInventoryOpen || IsTakedownLocked) ? Vector2.zero : new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
+        bool waitingForTakedownStand = pendingTakedownTarget != null;
+        moveInput = (IsGrappling || IsInventoryOpen || IsTakedownLocked || waitingForTakedownStand)
+            ? Vector2.zero
+            : new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
         moveInput = Vector2.ClampMagnitude(moveInput, 1f);
-        IsAiming = equippedGun != null && Input.GetMouseButton(1) && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked;
-        bool sprintRequested = !IsCrouching && !IsAiming && !IsGrappling && !IsInventoryOpen &&
-            !IsTakedownLocked && CurrentHealth > 0f && Time.time >= blastRecoveryUntil &&
+        IsAiming = equippedGun != null && !equippedGun.IsReloading && Input.GetMouseButton(1) && !IsGrappling && !IsInventoryOpen &&
+            !IsTakedownLocked && !waitingForTakedownStand;
+
+        bool sprintInput = !IsAiming && !IsGrappling && !IsInventoryOpen && !IsTakedownLocked &&
+            !waitingForTakedownStand && CurrentHealth > 0f && Time.time >= blastRecoveryUntil &&
             (wallrun == null || !wallrun.IsWallrunning) && Canjump && moveInput.y > 0.1f &&
             Input.GetKey(KeyCode.LeftShift);
+
+        if (sprintInput && IsCrouching)
+            SetCrouching(false);
+
+        bool sprintRequested = sprintInput && IsPostureFullyStanding;
         UpdateSprintStamina(sprintRequested, Time.deltaTime);
-        if (Input.GetKeyDown(KeyCode.Space) && Canjump && !IsCrouching && !IsTakedownLocked && !IsGrappling && !IsInventoryOpen && (wallrun == null || !wallrun.IsWallrunning))
-            jumpQueued = true;
+
+        bool jumpPressed = Input.GetKeyDown(KeyCode.Space) && Canjump && !IsTakedownLocked &&
+            !IsGrappling && !IsInventoryOpen && !waitingForTakedownStand && CurrentHealth > 0f &&
+            (wallrun == null || !wallrun.IsWallrunning);
+        if (jumpPressed)
+        {
+            if (!IsCrouching || SetCrouching(false))
+                jumpQueued = true;
+        }
 
         Currentspeed = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z).magnitude;
         if (IsSprinting && Currentspeed > 0.3f)
@@ -877,6 +980,9 @@ public class fpsmovement : MonoBehaviour
         }
         equippedGun = gun;
 
+        if (ammoUI != null)
+            ammoUI.SetTargetGun(gun);
+
         WeaponHandIK handIK = GetComponent<WeaponHandIK>();
 
         if (handIK != null)
@@ -900,17 +1006,29 @@ public class fpsmovement : MonoBehaviour
         weaponRoot.localRotation = Quaternion.Slerp(weaponHipRotation, targetRotation, aimWeight);
     }
 
+    private void HandleReload()
+    {
+        if (IsTakedownLocked || IsGrappling || IsInventoryOpen || pendingTakedownTarget != null || equippedGun == null)
+            return;
+
+        if (Input.GetKeyDown(reloadKey))
+            equippedGun.TryStartReload();
+    }
+
     private void HandleShooting()
     {
-        if (IsTakedownLocked)
+        if (IsTakedownLocked || pendingTakedownTarget != null)
             return;
         EquippableGun gun = equippedGun;
-        if (gun == null || IsGrappling || IsInventoryOpen || Camera == null) return;
+        if (gun == null || gun.IsReloading || IsGrappling || IsInventoryOpen || Camera == null) return;
 
         bool wantsShot = gun.automaticFire ? Input.GetMouseButton(0) : Input.GetMouseButtonDown(0);
         float shotsPerSecond = Mathf.Max(0.01f, gun.shotsPerSecond);
         if (!wantsShot || Time.time < nextShotTime) return;
         nextShotTime = Time.time + 1f / shotsPerSecond;
+
+        if (!gun.TryConsumeAmmo(1))
+            return;
 
         float spread = Mathf.Lerp(gun.hipSpread, gun.aimSpread, aimWeight);
         Vector2 randomSpread = Random.insideUnitCircle * spread;
@@ -929,23 +1047,79 @@ public class fpsmovement : MonoBehaviour
             gun.fireAudio.PlayOneShot(gun.fireAudio.clip);
         currentRecoil = Mathf.Min(currentRecoil + gun.recoilPerShot * (IsAiming ? 0.65f : 1f), 8f);
         if (fullBodyAnimation != null) fullBodyAnimation.NotifyShot();
-        SoundManager.MakeNoise(transform.position, 12f, gameObject);
+        SoundManager.MakeNoise(transform.position, 80f, gameObject);
     }
-
 
     private bool HandleTakedown()
     {
         bool pressed = Input.GetKeyDown(KeyCode.E);
         if (IsTakedownLocked) { SetTakedownPrompt(false); return true; }
+
+        if (pendingTakedownTarget != null)
+        {
+            SetTakedownPrompt(false);
+            moveInput = Vector2.zero;
+            IsSprinting = false;
+            IsAiming = false;
+
+            if (!pendingTakedownTarget.isActiveAndEnabled || pendingTakedownTarget.IsDead())
+            {
+                ReportTakedown("Queued takedown cancelled: target became unavailable while standing up.");
+                pendingTakedownTarget = null;
+                return true;
+            }
+
+            if (!Canjump || IsGrappling || IsInventoryOpen || CurrentHealth <= 0f ||
+                (wallrun != null && wallrun.IsWallrunning))
+            {
+                ReportTakedown("Queued takedown cancelled: player state changed during stand-up.");
+                pendingTakedownTarget = null;
+                return true;
+            }
+
+            if (IsReadyForTakedownAfterStand)
+            {
+                EnemyAI queuedTarget = pendingTakedownTarget;
+                pendingTakedownTarget = null;
+                string reason = knifeTakedown.CheckStart(queuedTarget, true);
+                if (reason != null)
+                    ReportTakedown("Queued takedown cancelled: " + reason);
+                else
+                    knifeTakedown.TryBegin(queuedTarget);
+            }
+            return true;
+        }
+
         if (!pressed && Interactive_img == null) return false;
-        string reason = GetTakedownTarget(out EnemyAI target);
-        SetTakedownPrompt(!pressed && reason == null);
+
+        bool needsStand = !IsPostureFullyStanding;
+        string targetReason = GetTakedownTarget(out EnemyAI target, needsStand);
+        SetTakedownPrompt(!pressed && targetReason == null);
         if (!pressed) return false;
-        if (reason != null) { ReportTakedown(reason); return false; }
+        if (targetReason != null) { ReportTakedown(targetReason); return false; }
+
+        if (needsStand)
+        {
+            pendingTakedownTarget = target;
+            if (!SetCrouching(false, target))
+            {
+                pendingTakedownTarget = null;
+                ReportTakedown("Cannot begin takedown: there is not enough room to stand up first.");
+                return true;
+            }
+
+            moveInput = Vector2.zero;
+            jumpQueued = false;
+            IsSprinting = false;
+            IsAiming = false;
+            ReportTakedown("Standing up before takedown. Waiting for camera, capsule and idle transition.");
+            return true;
+        }
+
         return knifeTakedown.TryBegin(target);
     }
 
-    private string GetTakedownTarget(out EnemyAI target)
+    private string GetTakedownTarget(out EnemyAI target, bool allowStandTransition = false)
     {
         target = null;
         if (IsTakedownLocked) return "Takedown already active.";
@@ -967,7 +1141,7 @@ public class fpsmovement : MonoBehaviour
             if (toPlayer.sqrMagnitude < 0.001f || Vector3.Angle(forward, toPlayer) < takedownBehindAngle) continue;
             float distance = (c.ClosestPoint(center) - center).sqrMagnitude;
             if (distance >= best) continue;
-            string invalid = knifeTakedown.CheckStart(candidate, true);
+            string invalid = knifeTakedown.CheckStart(candidate, true, allowStandTransition);
             if (invalid != null) { reason = invalid; continue; }
             best = distance;
             target = candidate;
@@ -1023,11 +1197,15 @@ public class fpsmovement : MonoBehaviour
             anim.SetBool(IsGrapplingHash, locked);
         if (locked)
         {
+            pendingTakedownTarget = null;
             DropProp();
             jumpQueued = false;
             IsSprinting = false;
             if (IsCrouching && CanStand())
+            {
                 IsCrouching = false;
+                standingReadySince = -1f;
+            }
         }
     }
 
@@ -1039,14 +1217,37 @@ public class fpsmovement : MonoBehaviour
         UpdateHealthBar();
         if (CurrentHealth <= 0f)
         {
+            pendingTakedownTarget = null;
+            jumpQueued = false;
             if (knifeTakedown != null) knifeTakedown.CancelForPlayerDeath();
             enabled = false; Debug.Log("Player died", this);
             if (PlayerDied != null) PlayerDied.SetActive(true);
-
         }
     }
     public void TakeDamage() { TakeDamage(10f); }
 
+    private bool TryInteractElectricalWire()
+    {
+        if (!Input.GetKeyDown(KeyCode.E))
+            return false;
+
+        if (Camera == null || IsInventoryOpen || IsTakedownLocked || IsGrappling || CurrentHealth <= 0f)
+            return false;
+
+        if (inventory != null && inventory.IsLookingAtPickup)
+            return false;
+
+        if (!Physics.Raycast(Camera.transform.position, Camera.transform.forward,
+                out RaycastHit hit, 7f, ~0, QueryTriggerInteraction.Collide))
+            return false;
+
+        ElectricalWireTerminal terminal = hit.collider.GetComponentInParent<ElectricalWireTerminal>();
+        if (terminal == null)
+            return false;
+
+        terminal.TryInteract();
+        return true;
+    }
 
     public void Interactable()
     {
@@ -1065,7 +1266,6 @@ public class fpsmovement : MonoBehaviour
         }
     }
 
-
     public void SetTakedownLocked(bool locked)
     {
         if (IsTakedownLocked && !locked)
@@ -1074,6 +1274,7 @@ public class fpsmovement : MonoBehaviour
 
         if (locked)
         {
+            pendingTakedownTarget = null;
             DropProp();
             moveInput = Vector2.zero;
             jumpQueued = false;
@@ -1223,7 +1424,6 @@ public class fpsmovement : MonoBehaviour
 
         if (Jumpchecktransform != null)
         {
-
             Gizmos.color = Color.yellow;
             Gizmos.DrawWireSphere(Jumpchecktransform.position, groundCheckRadius);
         }

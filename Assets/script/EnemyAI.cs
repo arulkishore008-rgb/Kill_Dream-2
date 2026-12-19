@@ -134,7 +134,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
     [Min(0.01f)][SerializeField] private float knifeEmbedDepth = 0.065f;
     [Min(0f)][SerializeField] private float knifeHoldTime = 0.32f;
     [Min(0.01f)][SerializeField] private float knifePullTime = 0.22f;
-    [Range(0, 48)][SerializeField] private int bloodDroplets = 18;
+    [Range(0, 200)][SerializeField] private int bloodDroplets = 18;
     [SerializeField] private Color bloodColor = new Color(0.47f, 0.012f, 0.022f, 1f);
 
     [Header("Ragdoll Death")]
