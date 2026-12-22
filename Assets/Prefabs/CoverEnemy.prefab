@@ -172,7 +172,7 @@ PrefabInstance:
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
       propertyPath: shotsPerBurst
-      value: 1
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
@@ -186,6 +186,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: shotPointInClip
+      value: 0.2
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: aimAngleThreshold
       value: 7
       objectReference: {fileID: 0}
@@ -196,8 +201,18 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: tallCoverPeekStep
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: patrolpoints.Array.size
       value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
+      propertyPath: tallCoverMaxPeekDistance
+      value: 4.5
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}

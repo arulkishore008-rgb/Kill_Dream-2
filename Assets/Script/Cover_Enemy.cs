@@ -73,10 +73,16 @@ public class Cover_Enemy : EnemyAI
 
     [Header("Shot Timing (match to the firing clips)")]
     [Min(1)] public int shotsPerBurst = 3;
-    [Tooltip("Where in one loop of the fire clip the shot happens (0-1).")]
+    [Tooltip("Where in one loop of the kneeling/cover fire clip the shot happens (0-1).")]
     [Range(0f, 0.95f)] public float shotPointInClip = 0.1f;
-    [Tooltip("Recoil kicks in one loop of the fire clip.")]
+    [Tooltip("Recoil kicks in one loop of the kneeling/cover fire clip.")]
     [Min(1)] public int shotsPerClipLoop = 1;
+    [Tooltip("Exact Animator state name on Base Layer for standing / close-combat shooting.")]
+    public string standShootingStateName = "StandShooting";
+    [Tooltip("Where in one loop of the standing/close-combat fire clip the shot happens (0-1).")]
+    [Range(0f, 0.95f)] public float standShotPointInClip = 0.1f;
+    [Tooltip("Recoil kicks in one loop of the standing/close-combat fire clip.")]
+    [Min(1)] public int standShotsPerClipLoop = 1;
     [Tooltip("Safety: fire anyway if the clip produces no shot for this long.")]
     [Min(0.2f)] public float shotTimeout = 1.5f;
 
@@ -136,6 +142,7 @@ public class Cover_Enemy : EnemyAI
     private static readonly int PeekMirrorHash = Animator.StringToHash("PeekMirror");
     private static readonly int IsAimingHash = Animator.StringToHash("IsAiming");
     private static readonly int IsShootingHash = Animator.StringToHash("IsShooting");
+    private static readonly int IsOpenCombatHash = Animator.StringToHash("IsOpenCombat");
     private static readonly int ShootTriggerHash = Animator.StringToHash("Shoot");
     private static readonly int ShootingStateHash = Animator.StringToHash("Shooting");
 
@@ -154,6 +161,7 @@ public class Cover_Enemy : EnemyAI
     private Vector3 awayDir = Vector3.forward;
     private Vector3 peekPosition;
 
+    private int standShootingStateHash;
     private float stateTime;
     private float hideDuration;
     private float nextCoverSearchTime;
@@ -199,6 +207,10 @@ public class Cover_Enemy : EnemyAI
         base.Awake();
         tempPath = new NavMeshPath();
 
+        standShootingStateHash = string.IsNullOrWhiteSpace(standShootingStateName)
+            ? 0
+            : Animator.StringToHash(standShootingStateName);
+
         if (NavMeshAgent != null)
         {
             defaultUpdateRotation = NavMeshAgent.updateRotation;
@@ -227,7 +239,6 @@ public class Cover_Enemy : EnemyAI
 
     public override void Start()
     {
-
         if (patrolpoints != null)
             foreach (Transform point in patrolpoints)
                 if (point != null && point != transform && point.IsChildOf(transform))
@@ -239,7 +250,21 @@ public class Cover_Enemy : EnemyAI
 
     protected override void OnDisable()
     {
-        ReleaseCombat();
+        if (IsDead())
+        {
+            ReleaseCover();
+            ClearShotVisuals();
+            activeShooters.Remove(this);
+            combatState = CombatState.None;
+            stateTime = 0f;
+            shotsRemaining = 0;
+            turnEndTime = 0f;
+        }
+        else
+        {
+            ReleaseCombat();
+        }
+
         base.OnDisable();
     }
 
@@ -316,6 +341,7 @@ public class Cover_Enemy : EnemyAI
                 break;
 
             case CombatState.OpenCombat:
+                exposure = Exposure.Stand;
                 SetCrouched(false);
                 shotsRemaining = 0;
                 burstCooldownUntil = Time.time + peekAimDelay;
@@ -345,6 +371,16 @@ public class Cover_Enemy : EnemyAI
             case Enemystate.HitReact:
                 SetCrouched(false);
                 SetState(CombatState.None);
+                break;
+
+            case Enemystate.Dead:
+                ReleaseCover();
+                ClearShotVisuals();
+                activeShooters.Remove(this);
+                combatState = CombatState.None;
+                stateTime = 0f;
+                shotsRemaining = 0;
+                turnEndTime = 0f;
                 break;
 
             default:
@@ -485,7 +521,6 @@ public class Cover_Enemy : EnemyAI
 
     private void BeginExposure()
     {
-
         if (!TryTakeShooterSlot()) { hideDuration += 0.4f; return; }
 
         Vector3 target = PlayerTarget();
@@ -555,9 +590,20 @@ public class Cover_Enemy : EnemyAI
     private void StartBurst()
     {
         shotsRemaining = Mathf.Max(1, shotsPerBurst);
-        shotsCounted = 0;
         lastShotTime = Time.time;
 
+        bool isOpenCombat = combatState == CombatState.OpenCombat;
+        bool isCrouchedShot = !isOpenCombat && exposure == Exposure.Kneel;
+        bool wantStandingClip = !isCrouchedShot;
+
+        shotsCounted = TryGetShotClipState(out bool inStandingClip, out float normalizedTime) &&
+                       inStandingClip == wantStandingClip
+            ? Mathf.FloorToInt((normalizedTime - (inStandingClip ? standShotPointInClip : shotPointInClip)) *
+                               (inStandingClip ? standShotsPerClipLoop : shotsPerClipLoop)) + 1
+            : 0;
+
+        SetAnimatorBool(IsOpenCombatHash, isOpenCombat);
+        SetAnimatorBool(IsCrouchingHash, isCrouchedShot);
         SetAnimatorBool(IsAimingHash, true);
         SetAnimatorBool(IsShootingHash, true);
         SetAnimatorTrigger(ShootTriggerHash);
@@ -568,17 +614,12 @@ public class Cover_Enemy : EnemyAI
         if (shotsRemaining <= 0) return true;
 
         bool shoot = Time.time - lastShotTime >= shotTimeout;
-        if (animator != null && animator.layerCount > 0)
+        if (TryGetShotClipState(out bool isStandingClip, out float normalizedTime))
         {
-            AnimatorStateInfo info = animator.IsInTransition(0)
-                ? animator.GetNextAnimatorStateInfo(0)
-                : animator.GetCurrentAnimatorStateInfo(0);
-
-            if (info.shortNameHash == ShootingStateHash)
-            {
-                int due = Mathf.FloorToInt((info.normalizedTime - shotPointInClip) * shotsPerClipLoop) + 1;
-                if (due > shotsCounted) { shotsCounted = due; shoot = true; }
-            }
+            float point = isStandingClip ? standShotPointInClip : shotPointInClip;
+            int loops = isStandingClip ? standShotsPerClipLoop : shotsPerClipLoop;
+            int due = Mathf.FloorToInt((normalizedTime - point) * loops) + 1;
+            if (due > shotsCounted) { shotsCounted = due; shoot = true; }
         }
 
         if (shoot)
@@ -588,6 +629,35 @@ public class Cover_Enemy : EnemyAI
             shotsRemaining--;
         }
         return shotsRemaining <= 0;
+    }
+
+    private bool TryGetShotClipState(out bool isStandingClip, out float normalizedTime)
+    {
+        isStandingClip = false;
+        normalizedTime = 0f;
+
+        if (animator == null || animator.layerCount <= 0)
+            return false;
+
+        AnimatorStateInfo info = animator.IsInTransition(0)
+            ? animator.GetNextAnimatorStateInfo(0)
+            : animator.GetCurrentAnimatorStateInfo(0);
+
+        if (info.shortNameHash == ShootingStateHash)
+        {
+            isStandingClip = false;
+            normalizedTime = info.normalizedTime;
+            return true;
+        }
+
+        if (standShootingStateHash != 0 && info.shortNameHash == standShootingStateHash)
+        {
+            isStandingClip = true;
+            normalizedTime = info.normalizedTime;
+            return true;
+        }
+
+        return false;
     }
 
     private bool TryTakeShooterSlot()
@@ -682,7 +752,13 @@ public class Cover_Enemy : EnemyAI
     {
         if (animator == null || !animator.isActiveAndEnabled) return;
 
-        if (IsDead() || IsBeingTakenDown || combatState == CombatState.None)
+        if (IsDead())
+        {
+            base.UpdateAnimatorState();
+            return;
+        }
+
+        if (IsBeingTakenDown || combatState == CombatState.None)
         {
             ClearCoverAnimatorBools();
             base.UpdateAnimatorState();
@@ -710,6 +786,7 @@ public class Cover_Enemy : EnemyAI
         bool peekMirror = !preferRightPeek;
         bool isAiming = false;
         bool isShooting = false;
+        bool isOpenCombat = false;
 
         switch (combatState)
         {
@@ -745,6 +822,7 @@ public class Cover_Enemy : EnemyAI
                 break;
 
             case CombatState.OpenCombat:
+                isOpenCombat = true;
                 if (shotsRemaining > 0)
                 {
                     isAiming = true;
@@ -773,6 +851,7 @@ public class Cover_Enemy : EnemyAI
         SetAnimatorBool(PeekMirrorHash, peekMirror);
         SetAnimatorBool(IsAimingHash, isAiming);
         SetAnimatorBool(IsShootingHash, isShooting);
+        SetAnimatorBool(IsOpenCombatHash, isOpenCombat);
 
         UpdateUpperAimLayer(combatState == CombatState.OpenCombat && moving);
     }
@@ -785,6 +864,7 @@ public class Cover_Enemy : EnemyAI
         SetAnimatorBool(PeekMirrorHash, false);
         SetAnimatorBool(IsAimingHash, false);
         SetAnimatorBool(IsShootingHash, false);
+        SetAnimatorBool(IsOpenCombatHash, false);
     }
 
     private void UpdateUpperAimLayer(bool walkAiming)
@@ -980,10 +1060,13 @@ public class Cover_Enemy : EnemyAI
 
     protected override void OnDeathStarted()
     {
-        base.OnDeathStarted();
         ReleaseCombat();
         ClearShotVisuals();
+        upperWeight = 0f;
         if (animator != null && animator.layerCount > 1) animator.SetLayerWeight(1, 0f);
+
+        base.OnDeathStarted();
+
         if (disableColliderOnDeath && rootCapsule != null) rootCapsule.enabled = false;
     }
 
