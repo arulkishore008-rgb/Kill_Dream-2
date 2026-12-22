@@ -9,7 +9,6 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 6878328045778040487}
-  - component: {fileID: 4398336762442920741}
   m_Layer: 0
   m_Name: ThrowPoint
   m_TagString: Untagged
@@ -32,23 +31,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 9038168858938509405}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &4398336762442920741
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 3168934503633183142}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 656df2b7e74837c478735541e84f9f0a, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::KDItemGripProfile
-  localPosition: {x: 0, y: 0, z: 0}
-  localRotation: {x: 0, y: 0, z: 0}
-  localScale: {x: 1, y: 1, z: 1}
-  useLeftHandSupport: 0
-  leftGripMarker: KD_LeftWrist
 --- !u!1 &5475767476864170844
 GameObject:
   m_ObjectHideFlags: 0
@@ -213,6 +195,7 @@ GameObject:
   - component: {fileID: 8606843346455698751}
   - component: {fileID: -3288863404169382169}
   - component: {fileID: 8746134622932855528}
+  - component: {fileID: 5368063041492890957}
   m_Layer: 0
   m_Name: grenadeHand
   m_TagString: Untagged
@@ -345,7 +328,7 @@ BoxCollider:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 8178625060017318236}
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 13400000, guid: 2d1b92c8292f3234baa92e29f307a81d, type: 2}
   m_IncludeLayers:
     serializedVersion: 2
     m_Bits: 0
@@ -359,3 +342,24 @@ BoxCollider:
   serializedVersion: 3
   m_Size: {x: 2.878987, y: 2.9526916, z: 6.338462}
   m_Center: {x: 0, y: 0.057573497, z: 0}
+--- !u!114 &5368063041492890957
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8178625060017318236}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 656df2b7e74837c478735541e84f9f0a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KDItemGripProfile
+  gripType: 1
+  customPoseIndex: 0
+  equipTrigger: 
+  throwTrigger: ThrowItem
+  localPosition: {x: 0.035, y: 0.085, z: 0.005}
+  localRotation: {x: 0, y: 0, z: 0}
+  localScale: {x: 1, y: 1, z: 1}
+  useLeftHandSupport: 0
+  leftGripMarker: KD_LeftWrist

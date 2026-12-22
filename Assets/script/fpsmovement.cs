@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
+using TMPro;
 
 [RequireComponent(typeof(Rigidbody))]
 public class fpsmovement : MonoBehaviour
@@ -38,6 +39,38 @@ public class fpsmovement : MonoBehaviour
     public float jumpforce = 5f;
     public float Jumpchecklength = 0.2f;
     public float groundCheckRadius = 0.18f;
+
+    [Header("Ladder")]
+    [Tooltip("Assign your Ladder layer here.")]
+
+    public TMP_Text ladderPromptText;
+    [Tooltip("Use {0} to automatically show Ladder Interact Key (e.g., \"Press {0} to climb\").")]
+    public string ladderPromptMessage = "Press {0} to climb";
+
+
+    public LayerMask ladderLayer;
+    [Tooltip("If true, walking forward into a ladder grabs it automatically. If false, press Ladder Interact Key.")]
+    public bool autoGrabLadder = false;
+    public KeyCode ladderInteractKey = KeyCode.E;
+    [Tooltip("If false, casts horizontally from capsule center. If true, casts along camera forward.")]
+    public bool useCameraForLadderRaycast = false;
+    [Min(0.1f)] public float ladderCheckDistance = 1.15f;
+    [Tooltip("Vertical offset added to capsule center when Use Camera For Ladder Raycast is false.")]
+    public float ladderRayHeight = 0f;
+    [Min(0.1f)] public float climbSpeed = 3.5f;
+    [Tooltip("Horizontal offset from the ladder face while climbing. Leave at 0 to auto-use capsule radius + padding.")]
+    [Min(0f)] public float ladderStandOffDistance = 0f;
+    [Min(0.1f)] public float ladderSnapSpeed = 14f;
+    [Tooltip("How close the player's feet get to the top of the ladder collider before stepping onto the ledge.")]
+    [Min(0f)] public float ladderTopExitOffset = 0.35f;
+    [Min(0f)] public float ladderTopUpClearance = 0.08f;
+    [Min(0.1f)] public float ladderTopForwardDistance = 0.85f;
+    [Min(0.05f)] public float ladderTopExitDuration = 0.32f;
+    [Min(0.1f)] public float ladderRegrabCooldown = 0.45f;
+    [Tooltip("Use Collide so both solid and trigger ladder colliders are detected.")]
+    public QueryTriggerInteraction ladderTriggerInteraction = QueryTriggerInteraction.Collide;
+    public bool debugLadderRaycast = true;
+    public bool IsClimbing => isClimbingLadder || isExitingLadderTop;
 
     [Header("Sprint Stamina")]
     [Min(0.01f)] public float maxStamina = 100f;
@@ -224,9 +257,13 @@ public class fpsmovement : MonoBehaviour
     private bool hasAirborneParameter;
     private bool hasCrouchingParameter;
     private bool hasCrouchSpeedParameter;
+    private bool hasClimbingParameter;
+    private bool hasClimbSpeedParameter;
     private static readonly int IsAirborneHash = Animator.StringToHash("IsAirborne");
     private static readonly int IsCrouchingHash = Animator.StringToHash("IsCrouching");
     private static readonly int CrouchSpeedHash = Animator.StringToHash("CrouchSpeed");
+    private static readonly int IsClimbingHash = Animator.StringToHash("IsClimbing");
+    private static readonly int ClimbSpeedHash = Animator.StringToHash("ClimbSpeed");
     private Wallrunning wallrun;
     private Vignette vignette;
     private Vector3 cameraRestPosition;
@@ -263,6 +300,19 @@ public class fpsmovement : MonoBehaviour
     private bool hasJumpParameter;
     private bool hasGrapplingParameter;
     private static readonly int IsGrapplingHash = Animator.StringToHash("IsGrappling");
+
+    private bool isClimbingLadder;
+    private bool isExitingLadderTop;
+    private bool savedUseGravity = true;
+    private Collider activeLadderCollider;
+    private Vector3 activeLadderNormal = Vector3.forward;
+    private Vector3 ladderAttachXZ;
+    private float ladderEnteredTime;
+    private float ladderRegrabTimer;
+    private float ladderExitElapsed;
+    private Vector3 exitStartPos;
+    private Vector3 exitApexPos;
+    private Vector3 exitEndPos;
 
     private void Awake()
     {
@@ -308,6 +358,7 @@ public class fpsmovement : MonoBehaviour
         rb.freezeRotation = true;
         rb.interpolation = RigidbodyInterpolation.Interpolate;
         rb.collisionDetectionMode = CollisionDetectionMode.Continuous;
+        savedUseGravity = rb.useGravity;
         if (globalvolume != null && globalvolume.profile != null)
             globalvolume.profile.TryGet(out vignette);
 
@@ -332,6 +383,8 @@ public class fpsmovement : MonoBehaviour
                 if (p.name == "IsAirborne" && p.type == AnimatorControllerParameterType.Bool) hasAirborneParameter = true;
                 if (p.name == "IsCrouching" && p.type == AnimatorControllerParameterType.Bool) hasCrouchingParameter = true;
                 if (p.name == "CrouchSpeed" && p.type == AnimatorControllerParameterType.Float) hasCrouchSpeedParameter = true;
+                if (p.nameHash == IsClimbingHash && p.type == AnimatorControllerParameterType.Bool) hasClimbingParameter = true;
+                if (p.nameHash == ClimbSpeedHash && p.type == AnimatorControllerParameterType.Float) hasClimbSpeedParameter = true;
             }
         }
         CurrentHealth = Mathf.Clamp(CurrentHealth, 0f, Mathf.Max(0f, MaxHealth));
@@ -349,13 +402,17 @@ public class fpsmovement : MonoBehaviour
     {
         UpdateGrounded();
         HandleCrouchInput();
+        bool grabbedLadder = TryGrabLadder();
         ReadInput();
         Look();
         ThrowObjects();
         UpdateAiming();
         HandleReload();
         HandleShooting();
-        if (!TryInteractElectricalWire() && !HandleTakedown()) Interactable();
+        if (IsClimbing)
+            SetTakedownPrompt(false);
+        else if (!grabbedLadder && !TryInteractElectricalWire() && !HandleTakedown())
+            Interactable();
         UpdateAnimation();
         UpdateStatusBars(Time.deltaTime);
     }
@@ -366,6 +423,7 @@ public class fpsmovement : MonoBehaviour
     {
         if (rb == null || rb.isKinematic || IsTakedownLocked || IsGrappling ||
             (wallrun != null && wallrun.IsWallrunning)) return;
+        if (IsClimbing) ExitLadder(false);
         pendingTakedownTarget = null;
         DropProp();
         blastRecoveryUntil = Mathf.Max(blastRecoveryUntil, Time.time + Mathf.Max(0f, recoveryDuration));
@@ -379,6 +437,18 @@ public class fpsmovement : MonoBehaviour
         CarryProp();
         UpdateCrouchCollider();
         if (IsTakedownLocked || Time.time < blastRecoveryUntil) { jumpQueued = false; return; }
+
+        if (isExitingLadderTop)
+        {
+            UpdateLadderTopExit();
+            return;
+        }
+
+        if (isClimbingLadder)
+        {
+            UpdateLadderClimbing();
+            return;
+        }
 
         if (IsGrappling) return;
         if (wallrun != null && wallrun.IsWallrunning) return;
@@ -403,7 +473,7 @@ public class fpsmovement : MonoBehaviour
 
         if (jumpQueued)
         {
-            if (!Canjump || IsTakedownLocked || IsGrappling || IsInventoryOpen || CurrentHealth <= 0f)
+            if (!Canjump || IsTakedownLocked || IsGrappling || IsClimbing || IsInventoryOpen || CurrentHealth <= 0f)
             {
                 jumpQueued = false;
             }
@@ -428,7 +498,7 @@ public class fpsmovement : MonoBehaviour
         float movementWeight = Canjump ? Mathf.Clamp01(planarSpeed / Mathf.Max(0.1f, walkspeed)) : 0f;
 
         Vector3 targetOffset = Vector3.zero;
-        if (movementWeight > 0.05f && !IsGrappling && !IsTakedownLocked)
+        if (movementWeight > 0.05f && !IsGrappling && !IsClimbing && !IsTakedownLocked)
         {
             Timer += dt * bobSpeed * (IsSprinting ? 1.4f : 1f);
             float bobScale = IsAiming ? 0.3f : 1f;
@@ -479,6 +549,242 @@ public class fpsmovement : MonoBehaviour
             float target = IsSprinting ? SprintVignette : 0f;
             vignette.intensity.value = Mathf.Lerp(vignette.intensity.value, target, 1f - Mathf.Exp(-VignetteSpeed * dt));
         }
+    }
+
+    private Ray GetLadderRay(CapsuleCollider capsuleRef)
+    {
+        if (useCameraForLadderRaycast && Camera != null)
+            return new Ray(Camera.transform.position, Camera.transform.forward);
+
+        Vector3 origin = (capsuleRef != null ? capsuleRef.bounds.center : transform.position) + Vector3.up * ladderRayHeight;
+        return new Ray(origin, transform.forward);
+    }
+
+    private bool TryGrabLadder()
+    {
+        if (IsClimbing || ladderLayer.value == 0 || rb == null || rb.isKinematic ||
+            Time.time < ladderRegrabTimer || Time.time < blastRecoveryUntil ||
+            IsTakedownLocked || IsGrappling || IsInventoryOpen || pendingTakedownTarget != null ||
+            CurrentHealth <= 0f || (wallrun != null && wallrun.IsWallrunning))
+        {
+            SetLadderPrompt(false);
+            return false;
+        }
+
+        if (!autoGrabLadder && ladderInteractKey == KeyCode.E && inventory != null && inventory.IsLookingAtPickup)
+        {
+            SetLadderPrompt(false);
+            return false;
+        }
+
+        Ray ray = GetLadderRay(bodyCapsule);
+        bool hitValidLadder = Physics.Raycast(ray, out RaycastHit hit, ladderCheckDistance, ladderLayer, ladderTriggerInteraction) &&
+                              hit.collider != null &&
+                              Vector3.ProjectOnPlane(hit.normal, Vector3.up).sqrMagnitude >= 0.16f;
+
+        if (!hitValidLadder)
+        {
+            SetLadderPrompt(false);
+            return false;
+        }
+
+        SetLadderPrompt(true);
+
+        bool wantsGrab = autoGrabLadder
+            ? Input.GetAxisRaw("Vertical") > 0.1f
+            : Input.GetKeyDown(ladderInteractKey);
+
+        if (!wantsGrab)
+            return false;
+
+        if (EnterLadder(hit))
+        {
+            SetLadderPrompt(false);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void SetLadderPrompt(bool visible)
+    {
+        if (ladderPromptText == null)
+            return;
+
+        if (visible)
+        {
+            string message = string.IsNullOrEmpty(ladderPromptMessage)
+                ? string.Empty
+                : ladderPromptMessage.Replace("{0}", ladderInteractKey.ToString());
+
+            if (ladderPromptText.text != message)
+                ladderPromptText.text = message;
+        }
+
+        if (ladderPromptText.gameObject.activeSelf != visible)
+            ladderPromptText.gameObject.SetActive(visible);
+    }
+
+    private bool EnterLadder(RaycastHit hit)
+    {
+        if (hit.collider == null)
+            return false;
+
+        Vector3 flatNormal = Vector3.ProjectOnPlane(hit.normal, Vector3.up);
+        if (flatNormal.sqrMagnitude < 0.16f)
+            return false;
+
+        if (IsCrouching && !SetCrouching(false))
+            return false;
+
+        flatNormal.Normalize();
+        activeLadderCollider = hit.collider;
+        activeLadderNormal = flatNormal;
+
+        float standOff = ladderStandOffDistance > 0f
+            ? ladderStandOffDistance
+            : (bodyCapsule != null ? bodyCapsule.radius + 0.08f : 0.45f);
+        ladderAttachXZ = hit.point + activeLadderNormal * standOff;
+
+        savedUseGravity = rb.useGravity;
+        rb.useGravity = false;
+        rb.linearVelocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+
+        pendingTakedownTarget = null;
+        DropProp();
+
+        isClimbingLadder = true;
+        isExitingLadderTop = false;
+        ladderEnteredTime = Time.time;
+        Canjump = false;
+        hadGroundContact = false;
+        jumpQueued = false;
+        IsSprinting = false;
+        IsAiming = false;
+        aimWeight = 0f;
+
+        if (equippedGun != null)
+            equippedGun.CancelReload();
+
+        if (inventory != null)
+            inventory.SetHeldItemVisible(false);
+
+        return true;
+    }
+
+    private void UpdateLadderClimbing()
+    {
+        if (activeLadderCollider == null || !activeLadderCollider.enabled || !activeLadderCollider.gameObject.activeInHierarchy)
+        {
+            ExitLadder(false);
+            return;
+        }
+
+        float ladderTopY = activeLadderCollider.bounds.max.y;
+        float ladderBottomY = activeLadderCollider.bounds.min.y;
+        float feetY = GetPlayerFeetY();
+
+        if (moveInput.y > 0.1f && feetY >= ladderTopY - ladderTopExitOffset)
+        {
+            BeginLadderTopExit(ladderTopY);
+            return;
+        }
+
+        if (moveInput.y < -0.1f && Time.time >= ladderEnteredTime + 0.15f)
+        {
+            bool hitGround = Jumpchecktransform != null &&
+                Physics.CheckSphere(Jumpchecktransform.position, groundCheckRadius, Ground, QueryTriggerInteraction.Ignore);
+
+            if (hitGround || feetY <= ladderBottomY - 0.05f)
+            {
+                ExitLadder(false);
+                return;
+            }
+        }
+
+        Vector3 currentPos = rb.position;
+        Vector3 toAttachXZ = new Vector3(ladderAttachXZ.x - currentPos.x, 0f, ladderAttachXZ.z - currentPos.z);
+        Vector3 horizontalVelocity = Vector3.ClampMagnitude(toAttachXZ * ladderSnapSpeed, 4f);
+        float verticalVelocity = moveInput.y * climbSpeed;
+        rb.linearVelocity = new Vector3(horizontalVelocity.x, verticalVelocity, horizontalVelocity.z);
+    }
+
+    private void BeginLadderTopExit(float ladderTopY)
+    {
+        isClimbingLadder = false;
+        isExitingLadderTop = true;
+        ladderExitElapsed = 0f;
+        exitStartPos = rb.position;
+
+        float feetOffset = GetFeetOffsetFromRoot();
+        float targetRootY = ladderTopY + ladderTopUpClearance - feetOffset;
+        exitApexPos = new Vector3(exitStartPos.x, Mathf.Max(exitStartPos.y, targetRootY), exitStartPos.z);
+        exitEndPos = exitApexPos - activeLadderNormal * ladderTopForwardDistance;
+
+        Vector3 probeOrigin = new Vector3(exitEndPos.x, ladderTopY + 0.6f, exitEndPos.z);
+        if (Physics.Raycast(probeOrigin, Vector3.down, out RaycastHit groundHit, 1.2f, Ground, QueryTriggerInteraction.Ignore) &&
+            Mathf.Abs(groundHit.point.y - ladderTopY) <= 0.45f)
+        {
+            exitEndPos.y = groundHit.point.y + 0.02f - feetOffset;
+        }
+
+        if (!rb.isKinematic)
+            rb.linearVelocity = Vector3.zero;
+    }
+
+    private void UpdateLadderTopExit()
+    {
+        ladderExitElapsed += Time.fixedDeltaTime;
+        float halfDuration = Mathf.Max(0.025f, ladderTopExitDuration * 0.5f);
+
+        if (ladderExitElapsed < halfDuration)
+        {
+            float t = Mathf.SmoothStep(0f, 1f, ladderExitElapsed / halfDuration);
+            rb.MovePosition(Vector3.Lerp(exitStartPos, exitApexPos, t));
+            return;
+        }
+
+        float forwardT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((ladderExitElapsed - halfDuration) / halfDuration));
+        rb.MovePosition(Vector3.Lerp(exitApexPos, exitEndPos, forwardT));
+
+        if (forwardT >= 1f)
+            ExitLadder(true);
+    }
+
+    private void ExitLadder(bool completedTopExit)
+    {
+        if (!isClimbingLadder && !isExitingLadderTop)
+            return;
+
+        isClimbingLadder = false;
+        isExitingLadderTop = false;
+        activeLadderCollider = null;
+        ladderExitElapsed = 0f;
+        ladderRegrabTimer = Time.time + ladderRegrabCooldown;
+        moveInput = Vector2.zero;
+        jumpQueued = false;
+
+        if (rb != null)
+        {
+            rb.useGravity = savedUseGravity;
+            if (!rb.isKinematic)
+                rb.linearVelocity = completedTopExit ? Vector3.zero : new Vector3(0f, Mathf.Min(rb.linearVelocity.y, 0f), 0f);
+        }
+
+        if (inventory != null)
+            inventory.SetHeldItemVisible(true);
+    }
+
+    private float GetFeetOffsetFromRoot()
+    {
+        if (bodyCapsule == null) return 0f;
+        return (bodyCapsule.center.y - bodyCapsule.height * 0.5f) * Mathf.Abs(transform.lossyScale.y);
+    }
+
+    private float GetPlayerFeetY()
+    {
+        return bodyCapsule != null ? bodyCapsule.bounds.min.y : transform.position.y;
     }
 
     private void InitializeTakedownVolume()
@@ -682,6 +988,7 @@ public class fpsmovement : MonoBehaviour
 
     private void OnDisable()
     {
+        ExitLadder(false);
         IsSprinting = false;
         pendingTakedownTarget = null;
         jumpQueued = false;
@@ -691,6 +998,13 @@ public class fpsmovement : MonoBehaviour
 
     private void UpdateGrounded()
     {
+        if (IsClimbing)
+        {
+            hadGroundContact = false;
+            Canjump = false;
+            return;
+        }
+
         if (Jumpchecktransform == null) { Canjump = false; return; }
         bool nowGrounded = Physics.CheckSphere(Jumpchecktransform.position, groundCheckRadius, Ground, QueryTriggerInteraction.Ignore);
         if (nowGrounded && !hadGroundContact && rb.linearVelocity.y < -3f)
@@ -705,6 +1019,9 @@ public class fpsmovement : MonoBehaviour
     private void HandleCrouchInput()
     {
         if (bodyCapsule == null || bodyCapsule.direction != 1 || standingCapsuleHeight <= 0f)
+            return;
+
+        if (IsClimbing)
             return;
 
         if (!IsCrouching && bodyCapsule.height < standingCapsuleHeight - postureHeightTolerance && !CanStand(pendingTakedownTarget))
@@ -768,6 +1085,9 @@ public class fpsmovement : MonoBehaviour
     public bool SetCrouching(bool crouching, EnemyAI allowedStandOverlap)
     {
         if (bodyCapsule == null || bodyCapsule.direction != 1 || IsTakedownLocked)
+            return false;
+
+        if (crouching && IsClimbing)
             return false;
 
         if (!crouching && !CanStand(allowedStandOverlap))
@@ -843,6 +1163,18 @@ public class fpsmovement : MonoBehaviour
 
     private void ReadInput()
     {
+        if (IsClimbing)
+        {
+            moveInput = isClimbingLadder
+                ? new Vector2(0f, Mathf.Clamp(Input.GetAxisRaw("Vertical"), -1f, 1f))
+                : Vector2.zero;
+            IsAiming = false;
+            jumpQueued = false;
+            UpdateSprintStamina(false, Time.deltaTime);
+            Currentspeed = 0f;
+            return;
+        }
+
         bool waitingForTakedownStand = pendingTakedownTarget != null;
         moveInput = (IsGrappling || IsInventoryOpen || IsTakedownLocked || waitingForTakedownStand)
             ? Vector2.zero
@@ -993,6 +1325,12 @@ public class fpsmovement : MonoBehaviour
 
     private void UpdateAiming()
     {
+        if (IsClimbing)
+        {
+            aimWeight = 0f;
+            return;
+        }
+
         aimWeight = Mathf.MoveTowards(aimWeight, IsAiming ? 1f : 0f, aimTransitionSpeed * Time.deltaTime);
         if (weaponRoot == null) return;
 
@@ -1008,7 +1346,7 @@ public class fpsmovement : MonoBehaviour
 
     private void HandleReload()
     {
-        if (IsTakedownLocked || IsGrappling || IsInventoryOpen || pendingTakedownTarget != null || equippedGun == null)
+        if (IsClimbing || IsTakedownLocked || IsGrappling || IsInventoryOpen || pendingTakedownTarget != null || equippedGun == null)
             return;
 
         if (Input.GetKeyDown(reloadKey))
@@ -1017,7 +1355,7 @@ public class fpsmovement : MonoBehaviour
 
     private void HandleShooting()
     {
-        if (IsTakedownLocked || pendingTakedownTarget != null)
+        if (IsClimbing || IsTakedownLocked || pendingTakedownTarget != null)
             return;
         EquippableGun gun = equippedGun;
         if (gun == null || gun.IsReloading || IsGrappling || IsInventoryOpen || Camera == null) return;
@@ -1052,6 +1390,8 @@ public class fpsmovement : MonoBehaviour
 
     private bool HandleTakedown()
     {
+        if (IsClimbing) { SetTakedownPrompt(false); return false; }
+
         bool pressed = Input.GetKeyDown(KeyCode.E);
         if (IsTakedownLocked) { SetTakedownPrompt(false); return true; }
 
@@ -1122,6 +1462,7 @@ public class fpsmovement : MonoBehaviour
     private string GetTakedownTarget(out EnemyAI target, bool allowStandTransition = false)
     {
         target = null;
+        if (IsClimbing) return "Cannot takedown while climbing.";
         if (IsTakedownLocked) return "Takedown already active.";
         if (knifeTakedown == null) return "Add KnifeTakedownController to player root.";
         if (IsInventoryOpen) return "Close inventory.";
@@ -1176,9 +1517,9 @@ public class fpsmovement : MonoBehaviour
             anim.SetFloat("Speed", speedBlend, 0.09f, Time.deltaTime);
             if (!moving && anim.GetFloat("Speed") < 0.015f) anim.SetFloat("Speed", 0f);
         }
-        if (hasIdleParameter) anim.SetBool("isIdle", !moving && Canjump);
+        if (hasIdleParameter) anim.SetBool("isIdle", !moving && Canjump && !IsClimbing);
         if (hasSprintParameter) anim.SetBool("isSprinting", IsSprinting && moving);
-        bool airborne = !IsGrappling && !IsTakedownLocked && (wallrun == null || !wallrun.IsWallrunning) &&
+        bool airborne = !IsGrappling && !IsClimbing && !IsTakedownLocked && (wallrun == null || !wallrun.IsWallrunning) &&
             (!Canjump || rb.linearVelocity.y > 0.5f);
         if (hasJumpParameter) anim.SetBool("isJumping", airborne);
         if (hasAirborneParameter) anim.SetBool(IsAirborneHash, airborne);
@@ -1188,10 +1529,14 @@ public class fpsmovement : MonoBehaviour
             float speed = IsCrouching ? Mathf.Clamp01(Currentspeed / Mathf.Max(0.1f, crouchSpeed)) : 0f;
             anim.SetFloat(CrouchSpeedHash, speed, 0.1f, Time.deltaTime);
         }
+        if (hasClimbingParameter) anim.SetBool(IsClimbingHash, IsClimbing);
+        if (hasClimbSpeedParameter)
+            anim.SetFloat(ClimbSpeedHash, isClimbingLadder ? moveInput.y : (isExitingLadderTop ? 1f : 0f));
     }
 
     public void SetGrappleMovementLocked(bool locked)
     {
+        if (locked && IsClimbing) ExitLadder(false);
         IsGrappling = locked;
         if (anim != null && hasGrapplingParameter && anim.isActiveAndEnabled)
             anim.SetBool(IsGrapplingHash, locked);
@@ -1217,6 +1562,7 @@ public class fpsmovement : MonoBehaviour
         UpdateHealthBar();
         if (CurrentHealth <= 0f)
         {
+            ExitLadder(false);
             pendingTakedownTarget = null;
             jumpQueued = false;
             if (knifeTakedown != null) knifeTakedown.CancelForPlayerDeath();
@@ -1228,6 +1574,9 @@ public class fpsmovement : MonoBehaviour
 
     private bool TryInteractElectricalWire()
     {
+        if (IsClimbing)
+            return false;
+
         if (!Input.GetKeyDown(KeyCode.E))
             return false;
 
@@ -1251,7 +1600,7 @@ public class fpsmovement : MonoBehaviour
 
     public void Interactable()
     {
-        if (!Input.GetKeyDown(KeyCode.E))
+        if (IsClimbing || !Input.GetKeyDown(KeyCode.E))
             return;
 
         if (Physics.Raycast(Camera.transform.position,
@@ -1268,6 +1617,9 @@ public class fpsmovement : MonoBehaviour
 
     public void SetTakedownLocked(bool locked)
     {
+        if (locked && IsClimbing)
+            ExitLadder(false);
+
         if (IsTakedownLocked && !locked)
             yaw = rb.rotation.eulerAngles.y;
         IsTakedownLocked = locked;
@@ -1294,7 +1646,7 @@ public class fpsmovement : MonoBehaviour
     private bool CanCarryProp()
     {
         return Camera != null && CurrentHealth > 0f && Time.timeScale > 0f &&
-            !IsTakedownLocked && !IsGrappling && !IsInventoryOpen &&
+            !IsTakedownLocked && !IsGrappling && !IsClimbing && !IsInventoryOpen &&
             Time.time >= blastRecoveryUntil && (wallrun == null || !wallrun.IsWallrunning);
     }
 
@@ -1421,6 +1773,13 @@ public class fpsmovement : MonoBehaviour
         Gizmos.DrawWireSphere(capsule != null ? capsule.bounds.center : transform.position, takedownRadius);
         if (Camera != null)
             Gizmos.DrawRay(Camera.transform.position, Camera.transform.forward * 7f);
+
+        if (debugLadderRaycast)
+        {
+            Gizmos.color = Color.green;
+            Ray ladderRay = GetLadderRay(capsule);
+            Gizmos.DrawRay(ladderRay.origin, ladderRay.direction * ladderCheckDistance);
+        }
 
         if (Jumpchecktransform != null)
         {

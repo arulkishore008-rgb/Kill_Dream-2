@@ -13,7 +13,24 @@ public class WeaponHandIK : MonoBehaviour
     private Transform leftGrip, rightGrip;
     private Transform externalLeftGrip;
     private EquippableGun currentGun;
-    [Range(0f, 1f)] public float fingerCurl = 0.8f;
+    [Range(0f, 1f)] public float fingerCurl = 0.9f;
+
+    [Header("Right Hand Adjustment")]
+    public Vector3 rightHandPositionOffset;
+    public Vector3 rightHandRotationOffset;
+
+    [Header("Left Hand Adjustment")]
+    public Vector3 leftHandPositionOffset;
+    public Vector3 leftHandRotationOffset;
+
+    [Header("Dynamic Elbow Hints")]
+    [Tooltip("Automatically positions left/right TwoBoneIK elbow hints from the live shoulder-to-hand midpoint so elbows bend naturally as the gun moves.")]
+    public bool autoPositionElbowHints = true;
+    [Tooltip("Offset in character space from left shoulder-to-wrist midpoint (negative X = outward left, negative Y = down, negative Z = back).")]
+    public Vector3 leftElbowHintOffset = new Vector3(-0.45f, -0.35f, -0.15f);
+    [Tooltip("Offset in character space from right shoulder-to-wrist midpoint (positive X = outward right, negative Y = down, negative Z = back).")]
+    public Vector3 rightElbowHintOffset = new Vector3(0.40f, -0.35f, -0.15f);
+
     private readonly System.Collections.Generic.List<Finger> fingers = new System.Collections.Generic.List<Finger>();
 
     private sealed class Finger
@@ -35,7 +52,7 @@ public class WeaponHandIK : MonoBehaviour
             bool index = name.StartsWith("index_");
             if (!index && !name.StartsWith("middle_") && !name.StartsWith("ring_") &&
                 !name.StartsWith("pinky_") && !name.StartsWith("pinki_")) continue;
-            float angle = right && index ? 25f : name.Contains("_1.") ? 46f : 58f;
+            float angle = right && index ? 28f : name.Contains("_1.") ? 56f : 66f;
             fingers.Add(new Finger
             {
                 joint = joint,
@@ -49,6 +66,7 @@ public class WeaponHandIK : MonoBehaviour
     {
         externalLeftGrip = grip;
     }
+
     private void RestoreFingerAnimation()
     {
         foreach (Finger finger in fingers)
@@ -144,12 +162,25 @@ public class WeaponHandIK : MonoBehaviour
             return;
         }
 
-        target.SetPositionAndRotation(grip.position, grip.rotation);
+        Vector3 posOffset = arm == rightArmIK ? rightHandPositionOffset : leftHandPositionOffset;
+        Vector3 rotOffset = arm == rightArmIK ? rightHandRotationOffset : leftHandRotationOffset;
+
+        target.SetPositionAndRotation(
+            grip.position + grip.TransformDirection(posOffset),
+            grip.rotation * Quaternion.Euler(rotOffset));
+
+        if (autoPositionElbowHints && arm.data.root != null && arm.data.hint != null)
+        {
+            Vector3 mid = (arm.data.root.position + target.position) * 0.5f;
+            Vector3 hintOffset = arm == leftArmIK ? leftElbowHintOffset : rightElbowHintOffset;
+            arm.data.hint.position = mid + transform.TransformDirection(hintOffset);
+        }
 
         arm.weight = Mathf.MoveTowards(
             arm.weight, 1f, blendSpeed * Time.deltaTime
         );
     }
+
     private void ResetWeights()
     {
         if (leftArmIK != null) leftArmIK.weight = 0f;
@@ -162,6 +193,7 @@ public class WeaponHandIK : MonoBehaviour
         CacheFingers(leftArmIK, false);
         CacheFingers(rightArmIK, true);
     }
+
     private void OnDisable()
     {
         RestoreFingerAnimation();

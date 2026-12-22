@@ -52,6 +52,7 @@ public class Inventorynew : MonoBehaviour
     private Vector3 mountedLocalPosition;
     private Vector3 authoredGripPosition;
     private bool offsetsApplied;
+    private bool heldItemHiddenForLadder;
 
     [Header("Initial Loadout - Assign Three Weapon Items")]
     public Items[] startingWeapons = new Items[3];
@@ -143,12 +144,30 @@ public class Inventorynew : MonoBehaviour
     private void Update()
     {
         UpdateSmgPlacement();
-        DetectLookedAtItem();
-        Pickup();
-        HandleHotbar();
-        HandleDropEquippeditem();
+        bool climbing = playerMovement != null && playerMovement.IsClimbing;
+        if (climbing)
+        {
+            ClearHighlight();
+        }
+        else
+        {
+            DetectLookedAtItem();
+            Pickup();
+            HandleHotbar();
+            HandleDropEquippeditem();
+        }
         SyncEquippedItemHUD();
         UpdatePickupNotification();
+    }
+
+    public void SetHeldItemVisible(bool visible)
+    {
+        heldItemHiddenForLadder = !visible;
+        if (CurrentHandItem != null && CurrentHandItem.activeSelf != visible)
+            CurrentHandItem.SetActive(visible);
+
+        if (!visible)
+            ClearHighlight();
     }
 
     public void ShowPickupNotification(string itemName, int amount)
@@ -343,6 +362,8 @@ public class Inventorynew : MonoBehaviour
             if (heldLeftGrip != null) authoredGripPosition = heldLeftGrip.localPosition;
             UpdateSmgPlacement();
         }
+        if (heldItemHiddenForLadder && CurrentHandItem != null)
+            CurrentHandItem.SetActive(false);
         if (playerMovement != null) playerMovement.SetEquippedGun(gun, holder);
     }
 

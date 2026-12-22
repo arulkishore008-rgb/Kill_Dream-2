@@ -3,7 +3,7 @@ using UnityEngine;
 public enum KDItemGripType
 {
     None = 0,
-    Grenade = 1,
+    Throwable = 1,
     Taser = 2,
     Knife = 3,
     Custom = 4
@@ -13,7 +13,7 @@ public enum KDItemGripType
 public class KDItemGripProfile : MonoBehaviour
 {
     [Header("Hand Pose")]
-    public KDItemGripType gripType = KDItemGripType.Grenade;
+    public KDItemGripType gripType = KDItemGripType.Throwable;
     public int customPoseIndex;
     public string equipTrigger;
     public string throwTrigger = "ThrowItem";

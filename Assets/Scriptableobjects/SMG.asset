@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: SMG
   m_EditorClassIdentifier: Assembly-CSharp::Items
   Weapon_names: SMG
-  Prefab: {fileID: 1871050888430268663, guid: b17e44fb859050d45a31d3c36204babf, type: 3}
+  Prefab: {fileID: 1871050888430268663, guid: 920b615ed1b618a4c9c0f4416d9a606c, type: 3}
   maxStacksize: 1
   icon: {fileID: 21300000, guid: 37b5ee7c28953b740ac595e52b16cd35, type: 3}
-  handPrefab: {fileID: 1871050888430268663, guid: b17e44fb859050d45a31d3c36204babf,
+  handPrefab: {fileID: 1871050888430268663, guid: 920b615ed1b618a4c9c0f4416d9a606c,
     type: 3}
