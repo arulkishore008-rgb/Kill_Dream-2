@@ -14,6 +14,9 @@ public class Inventorynew : MonoBehaviour
         public int reserve;
     }
 
+    [Header("Hand Equip Pose Rig")]
+    [SerializeField] private FirstPersonHandPoseRig handPoseRig;
+
     [Header("Eight-Slot Hotbar")]
     public GameObject InventorySlotParent;
     public Transform Hand;
@@ -96,6 +99,9 @@ public class Inventorynew : MonoBehaviour
         }
         instance = this;
         playerMovement = GetComponent<fpsmovement>();
+
+        if (handPoseRig == null) handPoseRig = GetComponent<FirstPersonHandPoseRig>();
+
         if (playerCamera == null && playerMovement != null) playerCamera = playerMovement.Camera;
         if (playerCamera == null) playerCamera = GetComponentInChildren<Camera>();
 
@@ -166,10 +172,11 @@ public class Inventorynew : MonoBehaviour
         if (CurrentHandItem != null && CurrentHandItem.activeSelf != visible)
             CurrentHandItem.SetActive(visible);
 
+        handPoseRig?.SetHiddenForLadder(!visible);
+
         if (!visible)
             ClearHighlight();
     }
-
     public void ShowPickupNotification(string itemName, int amount)
     {
         if (pickupNotificationText == null || string.IsNullOrWhiteSpace(itemName) || amount <= 0)
@@ -308,6 +315,8 @@ public class Inventorynew : MonoBehaviour
 
     public void Equipping()
     {
+
+
         SaveActiveGunAmmo();
 
         heldGunItem = null;
@@ -324,6 +333,12 @@ public class Inventorynew : MonoBehaviour
 
         Items item = GetSelectedItem();
         UpdateEquippedItemHUD();
+
+        if (item == null || item.handPrefab == null || Hand == null)
+        {
+            handPoseRig?.NotifyUnequipped();
+            return;
+        }
 
         if (item == null || item.handPrefab == null || Hand == null) return;
 
@@ -365,6 +380,7 @@ public class Inventorynew : MonoBehaviour
         if (heldItemHiddenForLadder && CurrentHandItem != null)
             CurrentHandItem.SetActive(false);
         if (playerMovement != null) playerMovement.SetEquippedGun(gun, holder);
+        handPoseRig?.NotifyEquipped(CurrentHandItem, gun != null);
     }
 
     public int AddReserveAmmo(int amount, Items targetWeaponItem = null)

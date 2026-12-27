@@ -283,7 +283,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private static readonly int AttackIndexHash = Animator.StringToHash("AttackIndex");
     private static readonly int HitReactHash = Animator.StringToHash("HitReact");
 
-    protected virtual Enemystate CurrentState
+    public virtual Enemystate CurrentState
     {
         get => _state;
         set => _state = value;
@@ -292,7 +292,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
     // Stay engaged through search/return after a fight. Re-arm stealth on patrol.
     public bool IsInCombat { get; private set; }
     protected virtual bool UsesMeleeCoordination => true;
-    public bool CanCoordinateCombat => isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
+    public virtual bool CanCoordinateCombat => isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
         player != null && targetVisible && AgentReady() &&
         (CurrentState == Enemystate.Following || CurrentState == Enemystate.Attack) && !IsInsideSmoke;
     public bool HasAttackToken => CombatCoordinator.Instance == null || CombatCoordinator.Instance.HasToken(this);
@@ -571,7 +571,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         wasInsideSmoke = inSmoke;
         UpdateChemicalExposure();
         if (IsDead()) return;
-        if (inSmoke && CurrentState != Enemystate.HitReact && CurrentState != Enemystate.Searching)
+        if ((inSmoke || IsSuffocating) && CurrentState != Enemystate.HitReact && CurrentState != Enemystate.Searching)
             ChangeState(Enemystate.Searching);
         if (inSmoke && CurrentState == Enemystate.Searching && AgentReady())
         {
@@ -585,7 +585,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
             targetAlerted = true;
         }
 
-        if (IsSuffocating && CurrentState == Enemystate.Searching)
+        if (IsSuffocating)
             HoldChemicalPosition();
         else
             StateMachine();
@@ -1131,6 +1131,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         {
             observedLegacySwing = false;
             animator.ResetTrigger(IsAttackingHash);
+            ClearCombatIdle();
             SetAnimatorBool(IsIdleHash, false);
             SetAnimatorBool(IsWalkingHash, false);
             SetAnimatorBool(IsChasingHash, false);
@@ -2160,7 +2161,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
             (recovering || (stationary &&
             (waitingIdle || nearCombat || current == Enemystate.Attack)));
 
-        bool suffocation = usesSuffocationAnimation && current == Enemystate.Searching && IsSuffocating;
+        bool suffocation = usesSuffocationAnimation && IsSuffocating && !IsDead() && !IsBeingTakenDown;
         bool searchAnimation = usesSearchingAnimation && current == Enemystate.Searching && !suffocation;
         bool specialAnimation = suffocation || searchAnimation;
         if (usesSearchingAnimation) SetAnimatorBool(SearchingHash, searchAnimation);

@@ -39,6 +39,7 @@ public class Cover_Enemy : EnemyAI
     [Min(0f)] public float pathPastPlayerPenalty = 15f;
     [Min(0.5f)] public float maxRunToCoverTime = 2.5f;
     [Min(2f)] public float maxCoverPathLength = 12f;
+    [Range(0, 99)] public int rangedAvoidancePriority = 60;
 
     [Header("Close Combat")]
     [Min(1f)] public float closeCombatRange = 6.5f;
@@ -59,7 +60,7 @@ public class Cover_Enemy : EnemyAI
     [Min(1f)] public float maxShootRange = 25f;
     [Min(1)] public int emptyPeeksBeforeInvestigate = 2;
     [Min(1)] public int exposuresBeforeRelocate = 3;
-    [Min(1)] public int maxSimultaneousShooters = 2;
+    [Min(1)] public int maxSimultaneousShooters = 1;
     [Min(0f)] public float flankGraceTime = 0.25f;
     public bool crouchBehindShortCover = true;
     public bool crouchBehindTallCover = false;
@@ -96,12 +97,29 @@ public class Cover_Enemy : EnemyAI
     [Range(30f, 90f)] public float turnTriggerAngle = 60f;
     [Min(0.2f)] public float turnClipDuration = 0.7f;
 
-    [Header("Hitscan Shooting")]
+    [Header("Hitscan Shooting & Friendly Fire")]
     public Transform firePoint;
     [Min(0f)] public float shotDamage = 10f;
     [Range(0f, 15f)] public float shotSpreadDegrees = 2f;
     public LayerMask shotHitMask;
-    public bool debugDrawShots = true;
+    public LayerMask friendlyLayerMask;
+    [Min(0.05f)] public float friendlyCheckRadius = 0.32f;
+    public bool holdFireWhenAllyInLine = true;
+    public bool debugDrawShots = false;
+
+    [Header("Weapon Mount, Drop & Telegraph")]
+    public Transform weaponRoot;
+    [Tooltip("Optional child transform placed on the weapon's pistol grip/handle to align directly to the palm.")]
+    public Transform weaponGripPoint;
+    public bool autoMountWeaponToRightHand = true;
+    [Tooltip("Applies Weapon Hand Local Position/Euler every frame so you can tune the gun fit live in Play Mode.")]
+    public bool liveUpdateWeaponOffset = true;
+    public Vector3 weaponHandLocalPosition = new Vector3(0.02f, 0.04f, 0.02f);
+    public Vector3 weaponHandLocalEulerAngles = new Vector3(0f, 90f, 0f);
+    public Transform leftHandGripTarget;
+    public bool dropWeaponOnDeath = true;
+    [Min(1f)] public float droppedWeaponLifetime = 20f;
+    public GameObject aimTelegraphVisual;
 
     [Header("Shooting Audio")]
     public AudioSource shootAudioSource;
@@ -111,10 +129,13 @@ public class Cover_Enemy : EnemyAI
     [Range(0.5f, 1.5f)] public float shootPitchMax = 1.06f;
     public AudioClip returnToCoverClip;
     [Range(0f, 1f)] public float returnClipVolume = 0.6f;
+    public AudioClip[] alertClips;
+    [Range(0f, 1f)] public float alertClipVolume = 0.75f;
 
     [Header("Shooting VFX")]
     public GameObject muzzleFlashPrefab;
     public ParticleSystem muzzleFlashParticles;
+    public ParticleSystem shellEjectParticles;
     public Light muzzleFlashLight;
     [Min(0.01f)] public float muzzleFlashLifetime = 0.08f;
     [Min(0.01f)] public float muzzleLightDuration = 0.05f;
@@ -127,9 +148,16 @@ public class Cover_Enemy : EnemyAI
     [Header("Collider & Death")]
     public bool adjustColliderOnCrouch = true;
     [Range(0.35f, 0.9f)] public float crouchVisualScaleY = 0.6f;
-    public bool disableColliderOnDeath = false;
+    public bool disableColliderOnDeath = true;
 
     protected override bool UsesMeleeCoordination => false;
+
+    // Allow token requests while actively in cover combat (CurrentState == Attack) even when hidden behind cover.
+    public override bool CanCoordinateCombat =>
+        isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
+        player != null && AgentReady() && !IsInsideSmoke &&
+        (CurrentState == Enemystate.Attack ||
+         (CurrentState == Enemystate.Following && (HasVisualContact || combatState == CombatState.OpenCombat)));
 
     private static readonly int BaseIdleHash = Animator.StringToHash("Isidle");
     private static readonly int BaseWalkHash = Animator.StringToHash("Iswalking");
@@ -145,10 +173,7 @@ public class Cover_Enemy : EnemyAI
     private static readonly int IsOpenCombatHash = Animator.StringToHash("IsOpenCombat");
     private static readonly int ShootTriggerHash = Animator.StringToHash("Shoot");
     private static readonly int ShootingStateHash = Animator.StringToHash("Shooting");
-
     private static readonly int AimStandState = Animator.StringToHash("AimStand");
-    private static readonly int TurnRightState = Animator.StringToHash("TurnRight");
-    private static readonly int TurnLeftState = Animator.StringToHash("TurnLeft");
 
     private static readonly HashSet<Cover_Enemy> activeShooters = new HashSet<Cover_Enemy>();
 
@@ -170,29 +195,26 @@ public class Cover_Enemy : EnemyAI
     private float lastShotTime;
     private float burstCooldownUntil;
     private float turnEndTime;
-    private float stopWalkEndTime;
     private float lastKnownHealth;
     private int shotsRemaining;
     private int shotsCounted;
     private int emptyPeeks;
     private int exposures;
-    private int turnState;
     private bool engaged;
     private bool isCrouched;
     private bool preferRightPeek = true;
     private bool defaultUpdateRotation = true;
-    private bool stopWalkPlayed;
-    private bool warnedController;
     private float agentRadius = 0.5f;
 
-    private int baseState;
     private int upperState;
     private float upperWeight;
     private float aimWeight;
     private Transform spine;
+    private Transform rightHandBone;
 
     private float tracerHideTime;
     private float muzzleLightHideTime;
+    private bool weaponDropped;
 
     private CapsuleCollider rootCapsule;
     private float defaultColliderHeight;
@@ -215,13 +237,33 @@ public class Cover_Enemy : EnemyAI
         {
             defaultUpdateRotation = NavMeshAgent.updateRotation;
             agentRadius = Mathf.Max(0.1f, NavMeshAgent.radius);
+            NavMeshAgent.avoidancePriority = rangedAvoidancePriority;
         }
 
         if (animator != null)
         {
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            if (animator.isHuman) spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+            if (animator.isHuman)
+            {
+                spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+                rightHandBone = animator.GetBoneTransform(HumanBodyBones.RightHand);
+
+                if (autoMountWeaponToRightHand && weaponRoot != null && rightHandBone != null)
+                {
+                    if (!weaponRoot.IsChildOf(rightHandBone))
+                        weaponRoot.SetParent(rightHandBone, false);
+                    ApplyWeaponHandOffset();
+                }
+
+                if (leftHandGripTarget != null)
+                {
+                    WeaponHandRigIK handIK = animator.GetComponent<WeaponHandRigIK>();
+                    if (handIK == null) handIK = animator.gameObject.AddComponent<WeaponHandRigIK>();
+                    handIK.owner = this;
+                    handIK.leftHandGripTarget = leftHandGripTarget;
+                }
+            }
         }
 
         if (shootAudioSource == null) shootAudioSource = GetComponent<AudioSource>();
@@ -235,6 +277,30 @@ public class Cover_Enemy : EnemyAI
 
         if (tracerLine != null) { tracerLine.useWorldSpace = true; tracerLine.enabled = false; }
         if (muzzleFlashLight != null) muzzleFlashLight.enabled = false;
+        if (aimTelegraphVisual != null) aimTelegraphVisual.SetActive(false);
+    }
+
+    private void ApplyWeaponHandOffset()
+    {
+        if (weaponDropped || weaponRoot == null || rightHandBone == null) return;
+        if (!weaponRoot.IsChildOf(rightHandBone)) return;
+
+        Quaternion targetHandLocalRot = Quaternion.Euler(weaponHandLocalEulerAngles);
+
+        if (weaponGripPoint != null && weaponGripPoint.IsChildOf(weaponRoot))
+        {
+            Quaternion gripToRootRot = Quaternion.Inverse(weaponRoot.rotation) * weaponGripPoint.rotation;
+            Quaternion rootLocalRot = targetHandLocalRot * Quaternion.Inverse(gripToRootRot);
+            weaponRoot.localRotation = rootLocalRot;
+
+            Vector3 gripOffsetInRoot = weaponRoot.InverseTransformPoint(weaponGripPoint.position);
+            weaponRoot.localPosition = weaponHandLocalPosition - (rootLocalRot * Vector3.Scale(gripOffsetInRoot, weaponRoot.localScale));
+        }
+        else
+        {
+            weaponRoot.localPosition = weaponHandLocalPosition;
+            weaponRoot.localRotation = targetHandLocalRot;
+        }
     }
 
     public override void Start()
@@ -253,8 +319,8 @@ public class Cover_Enemy : EnemyAI
         if (IsDead())
         {
             ReleaseCover();
+            ReleaseShooterSlot();
             ClearShotVisuals();
-            activeShooters.Remove(this);
             combatState = CombatState.None;
             stateTime = 0f;
             shotsRemaining = 0;
@@ -295,12 +361,16 @@ public class Cover_Enemy : EnemyAI
 
         if (next != CombatState.Telegraph && next != CombatState.StepOut && next != CombatState.Fire &&
             next != CombatState.OpenCombat)
-            activeShooters.Remove(this);
+            ReleaseShooterSlot();
+
+        if (aimTelegraphVisual != null)
+            aimTelegraphVisual.SetActive(next == CombatState.Telegraph);
 
         switch (next)
         {
             case CombatState.Alert:
                 StopAndClearPath();
+                PlayAlertAudio();
                 break;
 
             case CombatState.MoveToCover:
@@ -371,12 +441,16 @@ public class Cover_Enemy : EnemyAI
             case Enemystate.HitReact:
                 SetCrouched(false);
                 SetState(CombatState.None);
+                ZeroUpperAimLayerImmediate();
                 break;
 
             case Enemystate.Dead:
                 ReleaseCover();
+                ReleaseShooterSlot();
+                ClearCoverAnimatorBools();
                 ClearShotVisuals();
-                activeShooters.Remove(this);
+                ZeroUpperAimLayerImmediate();
+                aimWeight = 0f;
                 combatState = CombatState.None;
                 stateTime = 0f;
                 shotsRemaining = 0;
@@ -471,7 +545,23 @@ public class Cover_Enemy : EnemyAI
             case CombatState.Telegraph:
                 float angle = FaceThreat();
                 if (stateTime < peekAimDelay || (angle > aimAngleThreshold && stateTime < 1.5f)) break;
-                if (HasShot()) { emptyPeeks = 0; SetState(CombatState.Fire); StartBurst(); }
+                if (HasShot())
+                {
+                    emptyPeeks = 0;
+                    SetState(CombatState.Fire);
+                    StartBurst();
+                }
+                else if (exposure == Exposure.Kneel && CanFireLine(hidePosition + Vector3.up * eyeHeight, PlayerTarget()))
+                {
+                    // Short cover blocked the low barrel: stand up at cover instead of aborting the shot.
+                    exposure = Exposure.Stand;
+                    SetCrouched(false);
+                }
+                else if (exposure != Exposure.StepOut && TryFindPeekPosition(out peekPosition))
+                {
+                    exposure = Exposure.StepOut;
+                    SetState(CombatState.StepOut);
+                }
                 else
                 {
                     emptyPeeks++;
@@ -521,20 +611,32 @@ public class Cover_Enemy : EnemyAI
 
     private void BeginExposure()
     {
-        if (!TryTakeShooterSlot()) { hideDuration += 0.4f; return; }
-
         Vector3 target = PlayerTarget();
+        Exposure chosenExposure;
+        Vector3 chosenPeek = hidePosition;
+
         if (ShouldKneel() && CanFireLine(hidePosition + Vector3.up * kneelFireHeight, target))
-            exposure = Exposure.Kneel;
+            chosenExposure = Exposure.Kneel;
         else if (CanFireLine(hidePosition + Vector3.up * eyeHeight, target))
-            exposure = Exposure.Stand;
-        else if (TryFindPeekPosition(out peekPosition))
+            chosenExposure = Exposure.Stand;
+        else if (TryFindPeekPosition(out chosenPeek))
+            chosenExposure = Exposure.StepOut;
+        else
+            chosenExposure = Exposure.Stand;
+
+        if (!TryTakeShooterSlot())
         {
-            exposure = Exposure.StepOut;
+            hideDuration += 0.4f;
+            return;
+        }
+
+        exposure = chosenExposure;
+        if (chosenExposure == Exposure.StepOut)
+        {
+            peekPosition = chosenPeek;
             SetState(CombatState.StepOut);
             return;
         }
-        else exposure = Exposure.Stand;
 
         SetState(CombatState.Telegraph);
     }
@@ -551,8 +653,11 @@ public class Cover_Enemy : EnemyAI
     private void TickOpenCombat()
     {
         float distance = FlatDistanceToPlayer();
-        bool canShoot = Vector3.Distance(FireOrigin(), PlayerTarget()) <= maxShootRange &&
-                        CanFireLine(FireOrigin(), PlayerTarget());
+        Vector3 origin = SafeFireOrigin();
+        Vector3 target = PlayerTarget();
+        bool canShoot = Vector3.Distance(origin, target) <= maxShootRange &&
+                        CanFireLine(origin, target) &&
+                        !HasFriendlyInLineOfFire(origin, target);
 
         if (canShoot)
         {
@@ -562,14 +667,24 @@ public class Cover_Enemy : EnemyAI
 
             if (shotsRemaining > 0)
             {
-                if (TickBurst()) burstCooldownUntil = Time.time + closeBurstCooldown;
+                if (TickBurst())
+                {
+                    ReleaseShooterSlot();
+                    burstCooldownUntil = Time.time + closeBurstCooldown;
+                }
             }
-            else if (Time.time >= burstCooldownUntil && angle <= aimAngleThreshold)
+            else if (Time.time >= burstCooldownUntil && angle <= aimAngleThreshold && TryTakeShooterSlot())
+            {
                 StartBurst();
+            }
         }
         else
         {
-            shotsRemaining = 0;
+            if (shotsRemaining > 0)
+            {
+                shotsRemaining = 0;
+                ReleaseShooterSlot();
+            }
             if (!HasVisualContact && TimeSinceLastSight >= sightLostGrace)
             {
                 ChangeState(Enemystate.Investigating);
@@ -591,6 +706,9 @@ public class Cover_Enemy : EnemyAI
     {
         shotsRemaining = Mathf.Max(1, shotsPerBurst);
         lastShotTime = Time.time;
+
+        float estimatedDuration = Mathf.Max(1f, shotsRemaining * Mathf.Min(shotTimeout, 0.45f) + 0.75f);
+        BeginTokenExecution(estimatedDuration);
 
         bool isOpenCombat = combatState == CombatState.OpenCombat;
         bool isCrouchedShot = !isOpenCombat && exposure == Exposure.Kneel;
@@ -624,7 +742,7 @@ public class Cover_Enemy : EnemyAI
 
         if (shoot)
         {
-            FireHitscanShot(FireOrigin(), PlayerTarget());
+            FireHitscanShot(SafeFireOrigin(), PlayerTarget());
             lastShotTime = Time.time;
             shotsRemaining--;
         }
@@ -662,6 +780,9 @@ public class Cover_Enemy : EnemyAI
 
     private bool TryTakeShooterSlot()
     {
+        if (CombatCoordinator.Instance != null)
+            return RequestAttackToken();
+
         activeShooters.RemoveWhere(e => e == null || !e.isActiveAndEnabled || e.IsDead());
         if (activeShooters.Contains(this)) return true;
         if (activeShooters.Count >= maxSimultaneousShooters) return false;
@@ -669,9 +790,15 @@ public class Cover_Enemy : EnemyAI
         return true;
     }
 
+    private void ReleaseShooterSlot()
+    {
+        activeShooters.Remove(this);
+        if (CombatCoordinator.Instance != null)
+            ReleaseAttackToken();
+    }
+
     private void FireHitscanShot(Vector3 origin, Vector3 target)
     {
-        SetAnimatorTrigger(ShootTriggerHash);
         Vector3 dir = ApplySpread((target - origin).normalized, shotSpreadDegrees);
         LayerMask mask = shotHitMask.value != 0 ? shotHitMask : (LayerMask)(Player_Layer | ObstacleMask);
 
@@ -714,11 +841,27 @@ public class Cover_Enemy : EnemyAI
         if (debugDrawShots) Debug.DrawLine(origin, end, Color.red, 0.2f);
     }
 
+    private void PlayAlertAudio()
+    {
+        if (shootAudioSource == null || alertClips == null || alertClips.Length == 0) return;
+        AudioClip clip = alertClips[Random.Range(0, alertClips.Length)];
+        if (clip != null)
+        {
+            shootAudioSource.pitch = Random.Range(0.96f, 1.04f);
+            shootAudioSource.PlayOneShot(clip, alertClipVolume);
+        }
+    }
+
     private void PlayMuzzleVfx(Vector3 origin, Vector3 end, Vector3 dir)
     {
         if (muzzleFlashParticles != null) muzzleFlashParticles.Play(true);
+        if (shellEjectParticles != null) shellEjectParticles.Play(true);
         if (muzzleFlashPrefab != null)
-            Destroy(Instantiate(muzzleFlashPrefab, origin, Quaternion.LookRotation(dir)), muzzleFlashLifetime);
+        {
+            Transform parent = firePoint != null ? firePoint : null;
+            GameObject flash = Instantiate(muzzleFlashPrefab, origin, Quaternion.LookRotation(dir), parent);
+            Destroy(flash, muzzleFlashLifetime);
+        }
         if (muzzleFlashLight != null)
         {
             muzzleFlashLight.enabled = true;
@@ -870,7 +1013,7 @@ public class Cover_Enemy : EnemyAI
     private void UpdateUpperAimLayer(bool walkAiming)
     {
         upperWeight = Mathf.MoveTowards(upperWeight, walkAiming ? 1f : 0f, Time.deltaTime * 5f);
-        if (animator.layerCount > 1)
+        if (animator != null && animator.layerCount > 1)
         {
             animator.SetLayerWeight(1, upperWeight);
             if (walkAiming && upperState != AimStandState && animator.HasState(1, AimStandState))
@@ -878,12 +1021,33 @@ public class Cover_Enemy : EnemyAI
                 upperState = AimStandState;
                 animator.CrossFadeInFixedTime(AimStandState, 0.2f, 1, 0f);
             }
+            else if (!walkAiming && upperWeight <= 0.001f)
+            {
+                upperState = 0;
+            }
         }
+    }
+
+    private void ZeroUpperAimLayerImmediate()
+    {
+        upperWeight = 0f;
+        upperState = 0;
+        if (animator != null && animator.layerCount > 1)
+            animator.SetLayerWeight(1, 0f);
     }
 
     private void LateUpdate()
     {
-        bool aiming = !IsDead() && !IsBeingTakenDown && player != null &&
+        if (!weaponDropped && autoMountWeaponToRightHand && liveUpdateWeaponOffset)
+            ApplyWeaponHandOffset();
+
+        if (IsDead() || IsBeingTakenDown)
+        {
+            aimWeight = 0f;
+            return;
+        }
+
+        bool aiming = player != null &&
                       (combatState == CombatState.Telegraph || combatState == CombatState.Fire ||
                        combatState == CombatState.OpenCombat);
         aimWeight = Mathf.MoveTowards(aimWeight, aiming ? 1f : 0f, Time.deltaTime * 5f);
@@ -908,11 +1072,7 @@ public class Cover_Enemy : EnemyAI
 
         float signed = Vector3.SignedAngle(transform.forward, wanted, Vector3.up);
         if (Time.time >= turnEndTime && Mathf.Abs(signed) > turnTriggerAngle)
-        {
-            turnState = signed > 0f ? TurnRightState : TurnLeftState;
             turnEndTime = Time.time + turnClipDuration;
-            baseState = 0;
-        }
         if (Time.time < turnEndTime)
             RotateTowards(wanted, 90f / turnClipDuration);
     }
@@ -999,6 +1159,7 @@ public class Cover_Enemy : EnemyAI
 
                 Vector3 eye = hit.position + Vector3.up * eyeHeight;
                 if (!HasClearLine(hideEye, eye) || !HasClearLine(eye, target)) continue;
+                if (HasFriendlyInLineOfFire(eye, target)) continue;
                 if (!NavMeshAgent.CalculatePath(hit.position, tempPath) || tempPath.status != NavMeshPathStatus.PathComplete) continue;
 
                 result = hit.position;
@@ -1038,6 +1199,7 @@ public class Cover_Enemy : EnemyAI
     private void ReleaseCombat()
     {
         ReleaseCover();
+        ReleaseShooterSlot();
         SetCrouched(false);
         ClearCoverAnimatorBools();
         RestoreAgentRotation();
@@ -1053,28 +1215,72 @@ public class Cover_Enemy : EnemyAI
         {
             ReleaseCombat();
             ClearShotVisuals();
-            if (animator != null && animator.layerCount > 1) animator.SetLayerWeight(1, 0f);
+            ZeroUpperAimLayerImmediate();
+            aimWeight = 0f;
         }
-        baseState = 0;
     }
 
     protected override void OnDeathStarted()
     {
-        ReleaseCombat();
+        ReleaseCover();
+        ReleaseShooterSlot();
+        ClearCoverAnimatorBools();
+        RestoreAgentRotation();
         ClearShotVisuals();
-        upperWeight = 0f;
-        if (animator != null && animator.layerCount > 1) animator.SetLayerWeight(1, 0f);
+        ZeroUpperAimLayerImmediate();
+        aimWeight = 0f;
+        combatState = CombatState.None;
+        shotsRemaining = 0;
+        turnEndTime = 0f;
+
+        if (dropWeaponOnDeath) DropWeaponProp();
 
         base.OnDeathStarted();
 
         if (disableColliderOnDeath && rootCapsule != null) rootCapsule.enabled = false;
     }
 
+    private void DropWeaponProp()
+    {
+        if (weaponDropped || weaponRoot == null) return;
+        weaponDropped = true;
+
+        weaponRoot.SetParent(null, true);
+        int ragdollLayer = LayerMask.NameToLayer("Ragdoll");
+        if (ragdollLayer >= 0) SetLayerRecursive(weaponRoot.gameObject, ragdollLayer);
+
+        if (weaponRoot.GetComponent<Collider>() == null)
+        {
+            BoxCollider col = weaponRoot.gameObject.AddComponent<BoxCollider>();
+            col.size = new Vector3(0.08f, 0.22f, 0.78f);
+        }
+
+        Rigidbody rb = weaponRoot.GetComponent<Rigidbody>();
+        if (rb == null) rb = weaponRoot.gameObject.AddComponent<Rigidbody>();
+        rb.mass = 2.8f;
+        rb.isKinematic = false;
+        rb.useGravity = true;
+        rb.AddForce((transform.right * Random.Range(-0.4f, 0.4f) + Vector3.up * 0.6f) * 2.2f, ForceMode.Impulse);
+        rb.AddTorque(Random.insideUnitSphere * 1.5f, ForceMode.Impulse);
+
+        if (droppedWeaponLifetime > 0f)
+            Destroy(weaponRoot.gameObject, droppedWeaponLifetime);
+    }
+
+    private static void SetLayerRecursive(GameObject obj, int layer)
+    {
+        obj.layer = layer;
+        foreach (Transform child in obj.transform)
+            SetLayerRecursive(child.gameObject, layer);
+    }
+
     private void ClearShotVisuals()
     {
         if (tracerLine != null) tracerLine.enabled = false;
         if (muzzleFlashLight != null) muzzleFlashLight.enabled = false;
+        if (aimTelegraphVisual != null) aimTelegraphVisual.SetActive(false);
         if (muzzleFlashParticles != null) muzzleFlashParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (shellEjectParticles != null) shellEjectParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
     private bool ShouldKneel() => currentCover != null &&
@@ -1101,15 +1307,52 @@ public class Cover_Enemy : EnemyAI
     private Vector3 ThreatPosition() => HasVisualContact && player != null ? player.position : LastKnownPlayerPosition;
     private Vector3 PlayerTarget() => player != null ? player.position + Vector3.up * playerTargetHeight : LastKnownPlayerPosition;
 
-    private Vector3 FireOrigin()
+    private Vector3 SafeFireOrigin()
     {
-        if (firePoint != null) return firePoint.position;
         float height = isCrouched ? kneelFireHeight : eyeHeight;
-        return transform.position + Vector3.up * height + transform.forward * 0.35f;
+        Vector3 chest = transform.position + Vector3.up * height;
+        if (firePoint == null) return chest + transform.forward * 0.35f;
+
+        Vector3 muzzle = firePoint.position;
+        Vector3 toMuzzle = muzzle - chest;
+        float dist = toMuzzle.magnitude;
+        if (dist > 0.05f && Physics.Raycast(chest, toMuzzle / dist, out RaycastHit clipHit, dist, ObstacleMask, QueryTriggerInteraction.Ignore))
+        {
+            if (clipHit.transform != transform && !clipHit.transform.IsChildOf(transform))
+                return clipHit.point - (toMuzzle / dist) * 0.05f;
+        }
+        return muzzle;
     }
 
-    private bool HasShot() => Vector3.Distance(FireOrigin(), PlayerTarget()) <= maxShootRange &&
-                              CanFireLine(FireOrigin(), PlayerTarget());
+    private bool HasFriendlyInLineOfFire(Vector3 origin, Vector3 target)
+    {
+        if (!holdFireWhenAllyInLine) return false;
+        LayerMask allyMask = friendlyLayerMask.value != 0 ? friendlyLayerMask : (LayerMask)(1 << gameObject.layer);
+        Vector3 delta = target - origin;
+        float dist = delta.magnitude;
+        if (dist <= 0.25f) return false;
+
+        int count = Physics.SphereCastNonAlloc(origin, friendlyCheckRadius, delta / dist, rayBuffer, dist - 0.15f, allyMask, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            Transform t = rayBuffer[i].transform;
+            if (t == null || t == transform || t.IsChildOf(transform)) continue;
+            if (player != null && (t == player || t.IsChildOf(player))) continue;
+            EnemyAI ally = t.GetComponentInParent<EnemyAI>();
+            if (ally != null && ally != this && !ally.IsDead())
+                return true;
+        }
+        return false;
+    }
+
+    private bool HasShot()
+    {
+        Vector3 origin = SafeFireOrigin();
+        Vector3 target = PlayerTarget();
+        return Vector3.Distance(origin, target) <= maxShootRange &&
+               CanFireLine(origin, target) &&
+               !HasFriendlyInLineOfFire(origin, target);
+    }
 
     private bool IsRushed() => FlatDistanceToPlayer() <= closeCombatRange && CanSeeOrSensePlayer();
 

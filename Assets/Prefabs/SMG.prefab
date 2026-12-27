@@ -375,6 +375,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1308528079985775464}
   - component: {fileID: 4147585789954635651}
+  - component: {fileID: 5533043615821715151}
   m_Layer: 0
   m_Name: SMG
   m_TagString: Untagged
@@ -457,6 +458,27 @@ MonoBehaviour:
   muzzleFlash: {fileID: 5169488372510807949}
   impactEffect: {fileID: 1000, guid: 52d4b19d1a1a50b6a87112141ed2523e, type: 3}
   fireAudio: {fileID: 8235100427842013257}
+--- !u!114 &5533043615821715151
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1871050888430268663}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 656df2b7e74837c478735541e84f9f0a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KDItemGripProfile
+  gripType: 1
+  customPoseIndex: 0
+  equipTrigger: 
+  throwTrigger: 
+  localPosition: {x: 0, y: 0, z: 0}
+  localRotation: {x: 0, y: 0, z: 0}
+  localScale: {x: 1, y: 1, z: 1}
+  useLeftHandSupport: 1
+  leftGripMarker: KD_LeftWrist
 --- !u!1 &1926410293295061210
 GameObject:
   m_ObjectHideFlags: 0

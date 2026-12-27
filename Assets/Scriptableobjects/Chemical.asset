@@ -15,6 +15,6 @@ MonoBehaviour:
   Weapon_names: Chemical
   Prefab: {fileID: 3778806837341327062, guid: d11deb6f3813fed4b8b1a79459eee297, type: 3}
   maxStacksize: 1
-  icon: {fileID: 21300002, guid: 215687feeab0b7445b4a1cd86c82c2e1, type: 3}
+  icon: {fileID: 21300000, guid: 70c29a0e8adfb384f950ecbfe3727153, type: 3}
   handPrefab: {fileID: 6121275263959011783, guid: 0213ff428694e9949b472ff61de59fa9,
     type: 3}

@@ -212,7 +212,7 @@ Transform:
   m_GameObject: {fileID: 8178625060017318236}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalPosition: {x: -0.0668, y: 0, z: 0}
   m_LocalScale: {x: 0.01, y: 0.01, z: 0.01}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -357,8 +357,8 @@ MonoBehaviour:
   gripType: 1
   customPoseIndex: 0
   equipTrigger: 
-  throwTrigger: ThrowItem
-  localPosition: {x: 0.035, y: 0.085, z: 0.005}
+  throwTrigger: 
+  localPosition: {x: 0.07, y: 0, z: -0.01}
   localRotation: {x: 0, y: 0, z: 0}
   localScale: {x: 1, y: 1, z: 1}
   useLeftHandSupport: 0

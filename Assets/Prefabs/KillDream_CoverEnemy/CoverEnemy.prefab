@@ -10,7 +10,7 @@ GameObject:
   m_Component:
   - component: {fileID: 7784175975107609143}
   m_Layer: 14
-  m_Name: GameObject
+  m_Name: Patrolpoint 1
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -41,7 +41,7 @@ GameObject:
   m_Component:
   - component: {fileID: 8574146258753872522}
   m_Layer: 14
-  m_Name: GameObject_1
+  m_Name: Patrolpoint 2
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -512,6 +512,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: ragdoll
+      value: 
+      objectReference: {fileID: 754097741100670641}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: shotDamage
       value: 5
       objectReference: {fileID: 0}
@@ -542,6 +547,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: logStateChanges
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: aimAngleThreshold
       value: 7
       objectReference: {fileID: 0}
@@ -552,8 +562,18 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: tallCoverPeekStep
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: patrolpoints.Array.size
       value: 2
+      objectReference: {fileID: 0}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
+      propertyPath: tallCoverMaxPeekDistance
+      value: 5
       objectReference: {fileID: 0}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
@@ -565,6 +585,11 @@ PrefabInstance:
       propertyPath: 'patrolpoints.Array.data[1]'
       value: 
       objectReference: {fileID: 8574146258753872522}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
+      propertyPath: emptyPeeksBeforeInvestigate
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 8419406032459882986, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
       propertyPath: m_Layer
@@ -708,6 +733,10 @@ PrefabInstance:
       insertIndex: -1
       addedObject: {fileID: 6061135246089012274}
     m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 1678757500489982877, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 754097741100670641}
     - targetCorrespondingSourceObject: {fileID: 8580435227693580977, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
       insertIndex: -1
@@ -1507,6 +1536,12 @@ CharacterJoint:
   m_EnablePreprocessing: 0
   m_MassScale: 1
   m_ConnectedMassScale: 1
+--- !u!4 &5818540200987974599 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 3732427793711193028, guid: bd6a13cf48e974544a840d09dc633f5b,
+    type: 3}
+  m_PrefabInstance: {fileID: 7166251964697968643}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &6393513657459061232 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 4308246087555101171, guid: bd6a13cf48e974544a840d09dc633f5b,
@@ -1813,6 +1848,33 @@ CharacterJoint:
   m_EnablePreprocessing: 0
   m_MassScale: 1
   m_ConnectedMassScale: 1
+--- !u!1 &8376555930497508254 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 1678757500489982877, guid: bd6a13cf48e974544a840d09dc633f5b,
+    type: 3}
+  m_PrefabInstance: {fileID: 7166251964697968643}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &754097741100670641
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8376555930497508254}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1d15baa44cd34ae48b6372f906993c8a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyRagdoll
+  skeletonRoot: {fileID: 5818540200987974599}
+  pelvis: {fileID: 8421940702082225940}
+  boneBodies: []
+  additionalAliveColliders: []
+  poseDrivers: []
+  corpseLayer: Ragdoll
+  maximumImpulse: 8
+  inheritAgentVelocity: 1
+  maximumInheritedSpeed: 4
 --- !u!1 &8944757242008936412 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 2256740333806100447, guid: bd6a13cf48e974544a840d09dc633f5b,

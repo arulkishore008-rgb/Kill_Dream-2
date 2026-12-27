@@ -12,6 +12,7 @@ GameObject:
   - component: {fileID: 3010455489376549983}
   - component: {fileID: 243728935067724136}
   - component: {fileID: 5164643055053105360}
+  - component: {fileID: 9182898039301172163}
   m_Layer: 0
   m_Name: Smoke_Grenade_Hand
   m_TagString: Untagged
@@ -135,7 +136,29 @@ MonoBehaviour:
     m_Bits: 4294967295
   validPlacementColor: {r: 0, g: 1, b: 0, a: 1}
   invalidPlacementColor: {r: 1, g: 0, b: 0, a: 1}
+  logThrowDiagnostics: 1
   FuseRemaining: 0
+--- !u!114 &9182898039301172163
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3910904941433403209}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 656df2b7e74837c478735541e84f9f0a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::KDItemGripProfile
+  gripType: 1
+  customPoseIndex: 0
+  equipTrigger: 
+  throwTrigger: 
+  localPosition: {x: 0.06, y: 0.01, z: 0.03}
+  localRotation: {x: -90, y: 0, z: 0}
+  localScale: {x: 1, y: 1, z: 1}
+  useLeftHandSupport: 0
+  leftGripMarker: KD_LeftWrist
 --- !u!1 &4616106307330427988
 GameObject:
   m_ObjectHideFlags: 0

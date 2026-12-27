@@ -8,9 +8,9 @@ public class CombatCoordinator : MonoBehaviour
     public static CombatCoordinator Instance { get; private set; }
 
     [Header("Attack Coordination")]
-    [Tooltip("Delay between armed attacks. Melee uses its own delay below.")]
+    [Tooltip("Delay between ranged attacks (ArmedEnemy and Cover_Enemy).")]
     [Min(0f)] public float globalAttackDelay = 0.5f;
-    [Tooltip("Repeat cooldown for armed enemies.")]
+    [Tooltip("Repeat cooldown for ranged enemies.")]
     [Min(0f)] public float repeatAttackCooldown = 1.5f;
     [Min(0f)] public float meleeAttackDelay = 0.18f;
     [Min(0f)] public float meleeRepeatAttackCooldown = 0.65f;
@@ -66,7 +66,7 @@ public class CombatCoordinator : MonoBehaviour
 
     private static readonly HashSet<EnemyAI> enemies = new HashSet<EnemyAI>();
     private readonly TokenLane melee = new TokenLane("Melee");
-    private readonly TokenLane armed = new TokenLane("Armed");
+    private readonly TokenLane armed = new TokenLane("Ranged");
     private readonly Dictionary<EnemyAI, float> repeatUntil = new Dictionary<EnemyAI, float>();
     private static readonly float[] angles = { 0f, 35f, -35f, 70f, -70f, 110f, -110f, 180f };
 
@@ -110,7 +110,7 @@ public class CombatCoordinator : MonoBehaviour
 
     private TokenLane GetLane(EnemyAI enemy)
     {
-        return enemy is ArmedEnemy ? armed : melee;
+        return (enemy is ArmedEnemy || enemy is Cover_Enemy) ? armed : melee;
     }
 
     public static void Register(EnemyAI enemy)
@@ -357,6 +357,7 @@ public class CombatCoordinator : MonoBehaviour
             if (enemy != null && enemy.isActiveAndEnabled && !enemy.IsDead())
                 Gizmos.DrawWireSphere(enemy.transform.position, separationRadius);
     }
+
     private void DrawTokenGizmo(EnemyAI owner, Color color)
     {
         if (owner == null) return;
