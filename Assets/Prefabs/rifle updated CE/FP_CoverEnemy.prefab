@@ -938,6 +938,12 @@ PrefabInstance:
       objectReference: {fileID: 3379612723687448585}
     - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
+      propertyPath: AlertImg
+      value: 
+      objectReference: {fileID: 2218517829512844258, guid: e237365e40aac684f8e27ca6cf47e8a6,
+        type: 3}
+    - target: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
       propertyPath: firePoint
       value: 
       objectReference: {fileID: 2792334260041670220}
@@ -2220,6 +2226,13 @@ MonoBehaviour:
   maxWeight: 1
   blendSpeed: 10
   disableWhileHidden: 0
+  ikLayerIndex: 0
+  rotationWeight: 1
+  gripLocalEulerOffset: {x: 0, y: 0, z: 0}
+  leftElbowHint: {fileID: 0}
+  elbowHintWeight: 0.7
+  ikCallbackActive: 0
+  currentWeight: 0
 --- !u!1 &6781230532294050349 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 8580435227693580977, guid: bd6a13cf48e974544a840d09dc633f5b,
