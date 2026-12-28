@@ -1309,6 +1309,10 @@ PrefabInstance:
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 3379612723687448585}
+    - targetCorrespondingSourceObject: {fileID: 8419406032459882986, guid: bd6a13cf48e974544a840d09dc633f5b,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1846369728648538989}
     - targetCorrespondingSourceObject: {fileID: 8580435227693580977, guid: bd6a13cf48e974544a840d09dc633f5b,
         type: 3}
       insertIndex: -1
@@ -2181,6 +2185,41 @@ CharacterJoint:
   m_EnablePreprocessing: 0
   m_MassScale: 1
   m_ConnectedMassScale: 1
+--- !u!114 &6717717118251279202 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 8372809074393916414, guid: bd6a13cf48e974544a840d09dc633f5b,
+    type: 3}
+  m_PrefabInstance: {fileID: 2956632248604360860}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4486768647460446977}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 26faf33243dc2264e9e40b1cefad3231, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Cover_Enemy
+--- !u!1 &6764314765675880822 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 8419406032459882986, guid: bd6a13cf48e974544a840d09dc633f5b,
+    type: 3}
+  m_PrefabInstance: {fileID: 2956632248604360860}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1846369728648538989
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6764314765675880822}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ea990a0ee97dba84eb0dcb6d330cf361, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WeaponHandRigIK
+  owner: {fileID: 6717717118251279202}
+  leftHandGripTarget: {fileID: 7958838326613627926}
+  maxWeight: 1
+  blendSpeed: 10
+  disableWhileHidden: 0
 --- !u!1 &6781230532294050349 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 8580435227693580977, guid: bd6a13cf48e974544a840d09dc633f5b,
