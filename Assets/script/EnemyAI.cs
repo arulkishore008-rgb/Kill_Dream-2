@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
 using static Interfaces;
 
 [DisallowMultipleComponent]
@@ -35,6 +36,24 @@ public class EnemyAI : MonoBehaviour, Ishockable
     public LayerMask SightMask;
     public LayerMask ObstacleMask;
     public Volume globalvolume;
+
+    [Header("Alert Visual")]
+    [SerializeField] private Color processingStartColor = new Color(1f, 0.953f, 0.690f, 1f);  // #FFF3B0
+    [SerializeField] private Color processingEndColor = new Color(1f, 0.820f, 0.400f, 1f);    // #FFD166
+    [SerializeField] private Color investigatingColor = new Color(1f, 0.624f, 0.110f, 1f);    // #FF9F1C
+    [SerializeField] private Color searchingColor = new Color(0.851f, 0.702f, 0.263f, 1f);    // #D9B343
+    [SerializeField] private Color followingColor = new Color(0.902f, 0.224f, 0.275f, 1f);    // #E63946
+    [SerializeField] private Color attackColor = new Color(1f, 0.165f, 0.165f, 1f);           // #FF2A2A
+    [SerializeField] private bool showAlertWhileShocked = true;
+    [SerializeField] private Color shockedAlertColor = new Color(0.220f, 0.741f, 0.973f, 1f); // #38BDF8
+    [Range(0f, 1f)][SerializeField] private float processingMinAlpha = 0.2f;
+    [SerializeField] private bool useEaseInForProcessing = true;
+    [Min(0.1f)][SerializeField] private float alertColorBlendSpeed = 8f;
+    [Tooltip("Fade out smoothly during the final seconds of Searching before returning to patrol.")]
+    [Min(0f)][SerializeField] private float searchFadeOutDuration = 1.0f;
+    [SerializeField] private bool punchScaleOnAlert = true;
+    [Min(1f)][SerializeField] private float alertPunchScale = 1.25f;
+    [Min(0.05f)][SerializeField] private float alertPunchDuration = 0.18f;
 
     [Header("Patrol")]
     public float waittime = 2f;
@@ -150,6 +169,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
     {
         if (IsDead() || IsBeingTakenDown || !isActiveAndEnabled) return false;
         IsBeingTakenDown = true;
+        StopShockVfx();
         ClearChemicalExposure();
         ClearCombatIdle();
         ClearPendingLegacyAttack();
@@ -157,7 +177,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         ClearWaitingMovement();
         attackInProgress = false;
         ReleaseAttackFacing();
-        if (AlertImg != null) AlertImg.SetActive(false);
+        HideAlertVisual();
         OnTakedownLockChanged(true);
         if (ragdoll != null) ragdoll.HoldPoseDrivers();
         return true;
@@ -283,13 +303,535 @@ public class EnemyAI : MonoBehaviour, Ishockable
     private static readonly int AttackIndexHash = Animator.StringToHash("AttackIndex");
     private static readonly int HitReactHash = Animator.StringToHash("HitReact");
 
+    // Alert visual runtime cache
+    private static readonly int BaseColorShaderId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorShaderId = Shader.PropertyToID("_Color");
+    private static readonly int TintColorShaderId = Shader.PropertyToID("_TintColor");
+    private GameObject cachedAlertSource;
+    private CanvasGroup alertCanvasGroup;
+    private Graphic[] alertGraphics;
+    private float[] alertGraphicBaseAlphas;
+    private SpriteRenderer[] alertSprites;
+    private float[] alertSpriteBaseAlphas;
+    private Renderer[] alertRenderers;
+    private float[] alertRendererBaseAlphas;
+    private MaterialPropertyBlock alertPropertyBlock;
+    private Vector3 alertBaseScale = Vector3.one;
+    private Color currentAlertColor = Color.white;
+    private float currentAlertAlpha;
+    private bool alertVisualShowing;
+    private Enemystate lastAlertVisualState = Enemystate.Patrolling;
+    private float alertPunchTimer;
+
+    [Header("Electrical Shock VFX")]
+    [Tooltip("Drag SimpleLightningBoltPrefab from the Project folder (or a child GameObject on this enemy).")]
+    [SerializeField] private GameObject shockStunPrefab;
+    [SerializeField] private Vector3 shockVfxLocalOffset = new Vector3(0f, 1f, 0f);
+    [SerializeField] private bool loopEffectForFullStun = true;
+    [Tooltip("When enabled, arcs jump randomly between the enemy's humanoid bones during the stun.")]
+    [SerializeField] private bool arcAcrossBodyBones = true;
+    [Min(0.02f)][SerializeField] private float shockArcRefreshInterval = 0.05f;
+    [Min(0f)][SerializeField] private float bodySurfaceJitter = 0.06f;
+
+    private GameObject shockVfxInstance;
+    private DigitalRuby.LightningBolt.LightningBoltScript[] shockBolts;
+    private ParticleSystem[] shockParticleSystems;
+    private readonly List<Transform> shockBodyBones = new List<Transform>();
+    private bool shockBonesCached;
+    private bool shockVfxInitialized;
+    private float shockVfxEndTime;
+    private float nextShockArcTime;
+    private bool shockVfxActive;
+
+    private static readonly HumanBodyBones[] ShockBonesList =
+    {
+        HumanBodyBones.Hips,
+        HumanBodyBones.Spine,
+        HumanBodyBones.Chest,
+        HumanBodyBones.UpperChest,
+        HumanBodyBones.Head,
+        HumanBodyBones.LeftUpperArm,
+        HumanBodyBones.LeftLowerArm,
+        HumanBodyBones.LeftHand,
+        HumanBodyBones.RightUpperArm,
+        HumanBodyBones.RightLowerArm,
+        HumanBodyBones.RightHand,
+        HumanBodyBones.LeftUpperLeg,
+        HumanBodyBones.LeftLowerLeg,
+        HumanBodyBones.RightUpperLeg,
+        HumanBodyBones.RightLowerLeg
+    };
+
     public virtual Enemystate CurrentState
     {
         get => _state;
         set => _state = value;
     }
 
-    // Stay engaged through search/return after a fight. Re-arm stealth on patrol.
+    private void CacheAlertVisuals()
+    {
+        if (AlertImg == null || cachedAlertSource == AlertImg) return;
+
+        cachedAlertSource = AlertImg;
+        alertBaseScale = AlertImg.transform.localScale;
+        alertCanvasGroup = AlertImg.GetComponent<CanvasGroup>();
+
+        Graphic rootGraphic = AlertImg.GetComponent<Graphic>();
+        alertGraphics = rootGraphic != null
+            ? new[] { rootGraphic }
+            : AlertImg.GetComponentsInChildren<Graphic>(true);
+        alertGraphicBaseAlphas = new float[alertGraphics.Length];
+        for (int i = 0; i < alertGraphics.Length; i++)
+            alertGraphicBaseAlphas[i] = alertGraphics[i].color.a > 0f ? alertGraphics[i].color.a : 1f;
+
+        SpriteRenderer rootSprite = AlertImg.GetComponent<SpriteRenderer>();
+        alertSprites = rootSprite != null
+            ? new[] { rootSprite }
+            : AlertImg.GetComponentsInChildren<SpriteRenderer>(true);
+        alertSpriteBaseAlphas = new float[alertSprites.Length];
+        for (int i = 0; i < alertSprites.Length; i++)
+            alertSpriteBaseAlphas[i] = alertSprites[i].color.a > 0f ? alertSprites[i].color.a : 1f;
+
+        Renderer rootRenderer = AlertImg.GetComponent<Renderer>();
+        List<Renderer> filteredRenderers = new List<Renderer>();
+        if (rootRenderer != null && !(rootRenderer is SpriteRenderer) && !(rootRenderer is ParticleSystemRenderer))
+        {
+            filteredRenderers.Add(rootRenderer);
+        }
+        else if (rootRenderer == null)
+        {
+            foreach (Renderer r in AlertImg.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!(r is SpriteRenderer) && !(r is ParticleSystemRenderer))
+                    filteredRenderers.Add(r);
+            }
+        }
+
+        alertRenderers = filteredRenderers.ToArray();
+        alertRendererBaseAlphas = new float[alertRenderers.Length];
+        for (int i = 0; i < alertRenderers.Length; i++)
+        {
+            float baseAlpha = 1f;
+            Material mat = alertRenderers[i].sharedMaterial;
+            if (mat != null)
+            {
+                if (mat.HasProperty(BaseColorShaderId))
+                    baseAlpha = mat.GetColor(BaseColorShaderId).a;
+                else if (mat.HasProperty(ColorShaderId))
+                    baseAlpha = mat.GetColor(ColorShaderId).a;
+                else if (mat.HasProperty(TintColorShaderId))
+                    baseAlpha = mat.GetColor(TintColorShaderId).a;
+            }
+            alertRendererBaseAlphas[i] = baseAlpha > 0f ? baseAlpha : 1f;
+        }
+
+        if (alertRenderers.Length > 0 && alertPropertyBlock == null)
+            alertPropertyBlock = new MaterialPropertyBlock();
+    }
+
+    private void UpdateAlertVisual()
+    {
+        if (AlertImg == null) return;
+        CacheAlertVisuals();
+
+        Enemystate state = CurrentState;
+        bool isShockedHitReact = showAlertWhileShocked && state == Enemystate.HitReact && shockVfxActive;
+        bool shouldShow = IsInvestigating() || state == Enemystate.Following || state == Enemystate.Attack || isShockedHitReact;
+
+        if (!shouldShow)
+        {
+            HideAlertVisual();
+            return;
+        }
+
+        Color targetColor = investigatingColor;
+        float targetAlpha = 1f;
+        bool snapColor = !alertVisualShowing;
+
+        switch (state)
+        {
+            case Enemystate.Processing:
+                {
+                    float t = Mathf.Clamp01(processingProgress / Mathf.Max(0.01f, processingTime));
+                    float alphaT = useEaseInForProcessing ? Mathf.Lerp(t, t * t, 0.5f) : t;
+                    targetColor = Color.Lerp(processingStartColor, processingEndColor, t);
+                    targetAlpha = Mathf.Lerp(processingMinAlpha, 1f, alphaT);
+                    snapColor = true;
+                    break;
+                }
+
+            case Enemystate.Investigating:
+                targetColor = investigatingColor;
+                targetAlpha = 1f;
+                if (lastAlertVisualState == Enemystate.Processing)
+                    snapColor = true;
+                break;
+
+            case Enemystate.Searching:
+                targetColor = searchingColor;
+                if (!IsInsideSmoke && searchFadeOutDuration > 0f)
+                {
+                    float remaining = Mathf.Max(0f, searchDuration - searchElapsed);
+                    targetAlpha = remaining < searchFadeOutDuration
+                        ? Mathf.Clamp01(remaining / searchFadeOutDuration)
+                        : 1f;
+                }
+                else
+                {
+                    targetAlpha = 1f;
+                }
+                break;
+
+            case Enemystate.Following:
+                targetColor = followingColor;
+                targetAlpha = 1f;
+                snapColor = true;
+                break;
+
+            case Enemystate.Attack:
+                targetColor = attackColor;
+                targetAlpha = 1f;
+                snapColor = true;
+                break;
+
+            case Enemystate.HitReact:
+                targetColor = shockedAlertColor;
+                targetAlpha = 1f;
+                snapColor = true;
+                break;
+        }
+
+        bool enteringCombat =
+            (state == Enemystate.Following || state == Enemystate.Attack) &&
+            lastAlertVisualState != Enemystate.Following &&
+            lastAlertVisualState != Enemystate.Attack;
+
+        if (!alertVisualShowing)
+        {
+            AlertImg.SetActive(true);
+            alertVisualShowing = true;
+        }
+
+        if (punchScaleOnAlert && enteringCombat)
+            alertPunchTimer = alertPunchDuration;
+
+        if (snapColor)
+        {
+            currentAlertColor = targetColor;
+        }
+        else
+        {
+            float blend = 1f - Mathf.Exp(-alertColorBlendSpeed * Time.deltaTime);
+            currentAlertColor = Color.Lerp(currentAlertColor, targetColor, blend);
+        }
+
+        currentAlertAlpha = targetAlpha;
+        ApplyAlertColor(currentAlertColor, currentAlertAlpha);
+
+        float scaleMultiplier = 1f;
+        if (punchScaleOnAlert && alertPunchTimer > 0f)
+        {
+            alertPunchTimer = Mathf.Max(0f, alertPunchTimer - Time.deltaTime);
+            float p = 1f - (alertPunchTimer / Mathf.Max(0.01f, alertPunchDuration));
+            scaleMultiplier = Mathf.Lerp(alertPunchScale, 1f, Mathf.SmoothStep(0f, 1f, p));
+        }
+        AlertImg.transform.localScale = alertBaseScale * scaleMultiplier;
+
+        lastAlertVisualState = state;
+    }
+
+    private void ApplyAlertColor(Color rgb, float alpha)
+    {
+        if (alertCanvasGroup != null)
+            alertCanvasGroup.alpha = alpha;
+
+        float uiAlphaMultiplier = alertCanvasGroup != null ? 1f : alpha;
+        if (alertGraphics != null)
+        {
+            for (int i = 0; i < alertGraphics.Length; i++)
+            {
+                Graphic g = alertGraphics[i];
+                if (g == null) continue;
+                g.color = new Color(rgb.r, rgb.g, rgb.b, alertGraphicBaseAlphas[i] * uiAlphaMultiplier);
+            }
+        }
+
+        if (alertSprites != null)
+        {
+            for (int i = 0; i < alertSprites.Length; i++)
+            {
+                SpriteRenderer sr = alertSprites[i];
+                if (sr == null) continue;
+                sr.color = new Color(rgb.r, rgb.g, rgb.b, alertSpriteBaseAlphas[i] * alpha);
+            }
+        }
+
+        if (alertRenderers != null && alertPropertyBlock != null)
+        {
+            for (int i = 0; i < alertRenderers.Length; i++)
+            {
+                Renderer r = alertRenderers[i];
+                if (r == null) continue;
+                r.GetPropertyBlock(alertPropertyBlock);
+                Color c = new Color(rgb.r, rgb.g, rgb.b, alertRendererBaseAlphas[i] * alpha);
+                Material mat = r.sharedMaterial;
+                if (mat != null)
+                {
+                    if (mat.HasProperty(BaseColorShaderId))
+                        alertPropertyBlock.SetColor(BaseColorShaderId, c);
+                    if (mat.HasProperty(ColorShaderId))
+                        alertPropertyBlock.SetColor(ColorShaderId, c);
+                    if (mat.HasProperty(TintColorShaderId))
+                        alertPropertyBlock.SetColor(TintColorShaderId, c);
+                }
+                else
+                {
+                    alertPropertyBlock.SetColor(BaseColorShaderId, c);
+                    alertPropertyBlock.SetColor(ColorShaderId, c);
+                }
+                r.SetPropertyBlock(alertPropertyBlock);
+            }
+        }
+    }
+
+    private void HideAlertVisual()
+    {
+        if (AlertImg != null)
+        {
+            if (AlertImg.activeSelf)
+                AlertImg.SetActive(false);
+            if (cachedAlertSource == AlertImg)
+                AlertImg.transform.localScale = alertBaseScale;
+        }
+
+        alertVisualShowing = false;
+        alertPunchTimer = 0f;
+        lastAlertVisualState = CurrentState;
+    }
+
+    private void InitShockVfxOnAwake()
+    {
+        if (shockVfxInitialized) return;
+        shockVfxInitialized = true;
+
+        shockVfxActive = false;
+        shockVfxEndTime = 0f;
+        nextShockArcTime = 0f;
+
+        if (shockStunPrefab == null) return;
+
+        // If assigned as a child inside the enemy prefab/scene, force it off immediately.
+        if (shockStunPrefab.scene.IsValid())
+        {
+            shockVfxInstance = shockStunPrefab;
+            CacheAndDisableShockEffects(shockVfxInstance);
+            shockVfxInstance.SetActive(false);
+        }
+    }
+
+    private void CacheAndDisableShockEffects(GameObject target)
+    {
+        shockBolts = target.GetComponentsInChildren<DigitalRuby.LightningBolt.LightningBoltScript>(true);
+        foreach (var bolt in shockBolts)
+        {
+            bolt.StartActive = false;
+            bolt.StopBolt();
+        }
+
+        shockParticleSystems = target.GetComponentsInChildren<ParticleSystem>(true);
+        if (shockParticleSystems.Length > 0)
+        {
+            SkinnedMeshRenderer bodyMesh = GetComponentInChildren<SkinnedMeshRenderer>();
+            foreach (ParticleSystem ps in shockParticleSystems)
+            {
+                var main = ps.main;
+                main.playOnAwake = false;
+
+                var shape = ps.shape;
+                if (shape.enabled &&
+                    shape.shapeType == ParticleSystemShapeType.SkinnedMeshRenderer &&
+                    shape.skinnedMeshRenderer == null &&
+                    bodyMesh != null)
+                {
+                    shape.skinnedMeshRenderer = bodyMesh;
+                }
+
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
+        }
+    }
+
+    private void CacheShockBodyBones()
+    {
+        if (shockBonesCached || animator == null) return;
+        shockBonesCached = true;
+        shockBodyBones.Clear();
+
+        if (!animator.isHuman) return;
+
+        foreach (HumanBodyBones bone in ShockBonesList)
+        {
+            Transform t = animator.GetBoneTransform(bone);
+            if (t != null && !shockBodyBones.Contains(t))
+                shockBodyBones.Add(t);
+        }
+    }
+
+    private Vector3 GetRandomShockBodyPoint(int excludeIndex, out int pickedIndex)
+    {
+        pickedIndex = -1;
+        if (shockBodyBones.Count >= 2)
+        {
+            int count = shockBodyBones.Count;
+            int idx = UnityEngine.Random.Range(0, excludeIndex >= 0 ? count - 1 : count);
+            if (excludeIndex >= 0 && idx >= excludeIndex)
+                idx++;
+            pickedIndex = idx;
+            return shockBodyBones[idx].position + UnityEngine.Random.insideUnitSphere * bodySurfaceJitter;
+        }
+
+        CapsuleCollider capsule = GetComponent<CapsuleCollider>();
+        if (capsule != null)
+        {
+            Bounds b = capsule.bounds;
+            return new Vector3(
+                UnityEngine.Random.Range(b.min.x, b.max.x),
+                UnityEngine.Random.Range(b.min.y + 0.15f, b.max.y - 0.1f),
+                UnityEngine.Random.Range(b.min.z, b.max.z)
+            );
+        }
+
+        return transform.position + Vector3.up * UnityEngine.Random.Range(0.25f, 1.75f) +
+               UnityEngine.Random.insideUnitSphere * 0.25f;
+    }
+
+    private void TriggerBodyArcs()
+    {
+        if (shockBolts == null) return;
+        foreach (var bolt in shockBolts)
+        {
+            if (bolt == null) continue;
+            if (arcAcrossBodyBones)
+            {
+                Vector3 start = GetRandomShockBodyPoint(-1, out int firstIndex);
+                Vector3 end = GetRandomShockBodyPoint(firstIndex, out _);
+                bolt.SetEndpoints(start, end);
+            }
+            else
+            {
+                bolt.ClearCustomEndpoints();
+            }
+            bolt.Trigger();
+        }
+    }
+
+    private void ActivateShockVfx(float duration)
+    {
+        InitShockVfxOnAwake();
+        if (shockStunPrefab == null || duration <= 0f) return;
+
+        if (shockVfxInstance == null)
+        {
+            if (!shockStunPrefab.scene.IsValid())
+            {
+                shockVfxInstance = Instantiate(shockStunPrefab, transform);
+                shockVfxInstance.transform.localPosition = arcAcrossBodyBones ? Vector3.zero : shockVfxLocalOffset;
+                shockVfxInstance.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                shockVfxInstance = shockStunPrefab;
+            }
+
+            CacheAndDisableShockEffects(shockVfxInstance);
+        }
+
+        CacheShockBodyBones();
+
+        shockVfxActive = true;
+        shockVfxEndTime = Mathf.Max(shockVfxEndTime, Time.time + duration);
+        nextShockArcTime = Time.time + Mathf.Max(0.02f, shockArcRefreshInterval);
+        shockVfxInstance.SetActive(true);
+
+        if (shockBolts != null)
+        {
+            foreach (var bolt in shockBolts)
+            {
+                if (bolt == null) continue;
+                if (arcAcrossBodyBones)
+                {
+                    Vector3 start = GetRandomShockBodyPoint(-1, out int firstIndex);
+                    Vector3 end = GetRandomShockBodyPoint(firstIndex, out _);
+                    bolt.SetEndpoints(start, end);
+                }
+                else
+                {
+                    bolt.ClearCustomEndpoints();
+                }
+                bolt.StartBolt();
+            }
+        }
+
+        if (shockParticleSystems != null)
+        {
+            foreach (ParticleSystem ps in shockParticleSystems)
+            {
+                if (loopEffectForFullStun)
+                {
+                    var main = ps.main;
+                    main.loop = true;
+                }
+                ps.Clear(true);
+                ps.Play(true);
+            }
+        }
+    }
+
+    private void StopShockVfx()
+    {
+        if (shockBolts != null)
+        {
+            foreach (var bolt in shockBolts)
+            {
+                if (bolt != null) bolt.StopBolt();
+            }
+        }
+
+        if (shockParticleSystems != null)
+        {
+            foreach (ParticleSystem ps in shockParticleSystems)
+            {
+                if (ps != null)
+                    ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
+        }
+
+        if (shockVfxInstance != null)
+            shockVfxInstance.SetActive(false);
+
+        shockVfxActive = false;
+        shockVfxEndTime = 0f;
+        nextShockArcTime = 0f;
+    }
+
+    private void UpdateShockVfx()
+    {
+        InitShockVfxOnAwake();
+        if (!shockVfxActive || shockVfxInstance == null) return;
+
+        if (IsDead() || IsBeingTakenDown || Time.time >= shockVfxEndTime)
+        {
+            StopShockVfx();
+            return;
+        }
+
+        if (arcAcrossBodyBones && shockBolts != null && shockBolts.Length > 0 && Time.time >= nextShockArcTime)
+        {
+            nextShockArcTime = Time.time + Mathf.Max(0.02f, shockArcRefreshInterval);
+            TriggerBodyArcs();
+        }
+    }
+
     public bool IsInCombat { get; private set; }
     protected virtual bool UsesMeleeCoordination => true;
     public virtual bool CanCoordinateCombat => isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
@@ -391,6 +933,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         hasDestination = false;
         nextDestinationRefresh = 0f;
     }
+
     [Tooltip("Optional full Animator state path used while held for a takedown.")]
     public string takedownIdleState;
     public Animator BodyAnimator => animator;
@@ -464,6 +1007,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual void Awake()
     {
+        InitShockVfxOnAwake();
+        CacheAlertVisuals();
         MaximumHealth = Mathf.Max(0.01f, health);
         NavMeshAgent = GetComponent<NavMeshAgent>();
         animator = animationAnimator != null ? animationAnimator : GetComponent<Animator>();
@@ -486,8 +1031,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
                 player = playerObject.transform;
         }
 
-        if (AlertImg != null)
-            AlertImg.SetActive(false);
+        HideAlertVisual();
 
         if (globalvolume != null && globalvolume.profile != null && globalvolume.profile.TryGet(out attackVignette))
         {
@@ -514,6 +1058,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     protected virtual void OnDisable()
     {
+        StopShockVfx();
+        HideAlertVisual();
         CombatCoordinator.Unregister(this);
         ClearChemicalExposure();
         ClearCombatIdle();
@@ -535,6 +1081,8 @@ public class EnemyAI : MonoBehaviour, Ishockable
 
     public virtual void Update()
     {
+        UpdateShockVfx();
+
         if (IsDead() || IsBeingTakenDown)
             return;
 
@@ -590,9 +1138,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         else
             StateMachine();
         UpdateAnimatorState();
-
-        if (AlertImg != null)
-            AlertImg.SetActive(IsInvestigating() || CurrentState == Enemystate.Following || CurrentState == Enemystate.Attack);
+        UpdateAlertVisual();
     }
 
     public virtual void StateMachine()
@@ -1380,9 +1926,11 @@ public class EnemyAI : MonoBehaviour, Ishockable
         if (IsDead() || IsBeingTakenDown)
             return;
 
-        BeginHitReaction(Mathf.Max(0.1f, shockStunDuration));
+        float stunDuration = Mathf.Max(0.1f, shockStunDuration);
+        BeginHitReaction(stunDuration);
+        ActivateShockVfx(stunDuration);
         if (logStateChanges)
-            Debug.Log($"[Electrical] {name}: shocked for {shockDamage:0.0} damage, stunned for {shockStunDuration:0.0}s.", this);
+            Debug.Log($"[Electrical] {name}: shocked for {shockDamage:0.0} damage, stunned for {stunDuration:0.0}s.", this);
     }
 
     // The player's animation supplies the knife motion for a synchronized takedown.
@@ -1640,6 +2188,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
     {
         if (IsDead()) return;
         health = 0f;
+        StopShockVfx();
         ClearChemicalExposure();
         CombatCoordinator.Unregister(this);
         ClearWaitingMovement();
@@ -1653,7 +2202,7 @@ public class EnemyAI : MonoBehaviour, Ishockable
         StopAgent();
         ReleaseAttackFacing();
         if (NavMeshAgent != null) NavMeshAgent.enabled = false;
-        if (AlertImg != null) AlertImg.SetActive(false);
+        HideAlertVisual();
         OnDeathStarted();
         pendingDeath = context;
         deathPresentationPending = true;

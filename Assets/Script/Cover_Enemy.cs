@@ -152,7 +152,6 @@ public class Cover_Enemy : EnemyAI
 
     protected override bool UsesMeleeCoordination => false;
 
-    // Allow token requests while actively in cover combat (CurrentState == Attack) even when hidden behind cover.
     public override bool CanCoordinateCombat =>
         isActiveAndEnabled && !IsDead() && !IsBeingTakenDown &&
         player != null && AgentReady() && !IsInsideSmoke &&
@@ -336,7 +335,7 @@ public class Cover_Enemy : EnemyAI
 
     public override void Update()
     {
-        bool damaged = !IsDead() && !IsBeingTakenDown && health < lastKnownHealth;
+        bool damaged = !IsDead() && !IsBeingTakenDown && !IsSuffocating && health < lastKnownHealth;
         if (damaged) OnDamaged();
 
         base.Update();
@@ -346,6 +345,7 @@ public class Cover_Enemy : EnemyAI
 
     private void OnDamaged()
     {
+        if (IsSuffocating) return;
         if (combatState == CombatState.Hidden)
             hideDuration += 0.8f;
         else if (combatState == CombatState.MoveToCover && interruptRunOnDamage &&
@@ -473,6 +473,7 @@ public class Cover_Enemy : EnemyAI
 
     protected override void UpdateChase()
     {
+        if (IsSuffocating) { StopAndClearPath(); return; }
         if (player == null) { ChangeState(Enemystate.Investigating); return; }
         if (!AgentReady()) return;
         stateTime += Time.deltaTime;
@@ -519,6 +520,7 @@ public class Cover_Enemy : EnemyAI
 
     protected override void UpdateAttack()
     {
+        if (IsSuffocating) { StopAndClearPath(); return; }
         if (player == null) { ChangeState(Enemystate.Investigating); return; }
         if (!HasValidCover()) { ReleaseCover(); ChangeState(Enemystate.Following); return; }
         if (IsRushed()) { EnterOpenCombat(); return; }
@@ -553,7 +555,6 @@ public class Cover_Enemy : EnemyAI
                 }
                 else if (exposure == Exposure.Kneel && CanFireLine(hidePosition + Vector3.up * eyeHeight, PlayerTarget()))
                 {
-                    // Short cover blocked the low barrel: stand up at cover instead of aborting the shot.
                     exposure = Exposure.Stand;
                     SetCrouched(false);
                 }
@@ -901,11 +902,20 @@ public class Cover_Enemy : EnemyAI
             return;
         }
 
-        if (IsBeingTakenDown || combatState == CombatState.None)
+        if (IsBeingTakenDown || IsSuffocating || combatState == CombatState.None)
         {
             ClearCoverAnimatorBools();
+            if (IsSuffocating)
+            {
+                ReleaseShooterSlot();
+                if (aimTelegraphVisual != null) aimTelegraphVisual.SetActive(false);
+                ZeroUpperAimLayerImmediate();
+            }
+            else
+            {
+                UpdateUpperAimLayer(false);
+            }
             base.UpdateAnimatorState();
-            UpdateUpperAimLayer(false);
             return;
         }
 
@@ -1041,7 +1051,7 @@ public class Cover_Enemy : EnemyAI
         if (!weaponDropped && autoMountWeaponToRightHand && liveUpdateWeaponOffset)
             ApplyWeaponHandOffset();
 
-        if (IsDead() || IsBeingTakenDown)
+        if (IsDead() || IsBeingTakenDown || IsSuffocating)
         {
             aimWeight = 0f;
             return;

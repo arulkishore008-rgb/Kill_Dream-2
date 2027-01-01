@@ -131,6 +131,16 @@ MonoBehaviour:
     m_Bits: 4294967295
   MinChargetime: 0.01
   MaxChargetime: 1
+  taserRangeUI: {fileID: 0}
+  promptRange: 2.8
+  promptRadius: 0.35
+  targetMask:
+    serializedVersion: 2
+    m_Bits: 16384
+  obstacleMask:
+    serializedVersion: 2
+    m_Bits: 256
+  hideWhileAlreadyStunned: 1
 --- !u!1 &6600611217434590139
 GameObject:
   m_ObjectHideFlags: 0

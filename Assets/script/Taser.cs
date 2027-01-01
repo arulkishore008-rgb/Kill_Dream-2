@@ -43,6 +43,16 @@ public class Taser : MonoBehaviour, Iweapon
     private float Charge => Mathf.Clamp01(Chargetime / Mathf.Max(0.05f, MaxChargetime));
     private Transform Owner => movement != null ? movement.transform : inventory != null ? inventory.transform : transform.root;
 
+    [Header("Taser Range UI")]
+    [SerializeField] private GameObject taserRangeUI;      
+    [SerializeField] private float promptRange = 2.8f;     
+    [SerializeField] private float promptRadius = 0.35f;   
+    [SerializeField] private LayerMask targetMask;         
+    [SerializeField] private LayerMask obstacleMask;       
+    [SerializeField] private bool hideWhileAlreadyStunned = true;
+
+    private bool wasTargetInRange;
+
     private void Awake()
     {
         movement = GetComponentInParent<fpsmovement>();
@@ -63,6 +73,7 @@ public class Taser : MonoBehaviour, Iweapon
 
     private void Update()
     {
+        UpdateTaserRangeUI();
         if (!IsHeld()) { CancelCharge(); return; }
         if (Input.GetMouseButtonDown(0) && !charging) Taserr();
         if (!allowThrow) { CancelCharge(); return; }
@@ -84,6 +95,8 @@ public class Taser : MonoBehaviour, Iweapon
         bool valid = BuildPreview();
         ArcProjectile.ShowLine(trajectoryLine, points, valid);
     }
+
+
 
     private bool BuildPreview()
     {
@@ -167,4 +180,52 @@ public class Taser : MonoBehaviour, Iweapon
 
     private void OnDisable() => CancelCharge();
     private void OnApplicationFocus(bool focused) { if (!focused) CancelCharge(); }
+
+
+    private void UpdateTaserRangeUI()
+    {
+        TaserRangeUI.SetVisible(HasShockableTargetInRange());
+    }
+
+    private bool HasShockableTargetInRange()
+    {
+        // Uncomment and match your battery variable name so the icon hides at 0 charges:
+        // if (currentCharges < 1) return false;
+
+        if (playerCamera == null) playerCamera = Camera.main;
+        if (playerCamera == null) return false;
+
+        Vector3 origin = playerCamera.transform.position;
+        Vector3 dir = playerCamera.transform.forward;
+
+        if (!Physics.SphereCast(origin, promptRadius, dir, out RaycastHit hit,
+                                promptRange, targetMask, QueryTriggerInteraction.Ignore))
+            return false;
+
+        if (obstacleMask.value != 0 &&
+            Physics.Linecast(origin, hit.point, out RaycastHit blocker,
+                             obstacleMask, QueryTriggerInteraction.Ignore) &&
+            blocker.transform != hit.transform && !blocker.transform.IsChildOf(hit.transform))
+            return false;
+
+        Ishockable shockable = hit.collider.GetComponentInParent<Ishockable>();
+        if (shockable == null) return false;
+
+        EnemyAI enemy = hit.collider.GetComponentInParent<EnemyAI>();
+        if (enemy != null)
+        {
+            if (enemy.IsDead() || enemy.IsBeingTakenDown)
+                return false;
+
+            if (hideWhileAlreadyStunned && enemy.CurrentState == EnemyAI.Enemystate.HitReact)
+                return false;
+        }
+
+        return true;
+    }
+
+    private void onDisable()
+    {
+        TaserRangeUI.SetVisible(false);
+    }
 }
